@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080510">
+  <meta name="description" content="NUVORA Digital Store — Play, Buy, Enjoy.">
+  <title>NUVORA — Digital Store</title>
+  <link rel="preload" href="assets/nuvora-loading-art.png" as="image">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Intro: artwork and logo stay still; only the vortex rings rotate. -->
+  <section class="intro" id="intro" aria-label="Loading NUVORA">
+    <div class="intro-artwork"></div>
+    <div class="intro-vortex intro-vortex-one"></div>
+    <div class="intro-vortex intro-vortex-two"></div>
+    <div class="intro-vortex intro-vortex-three"></div>
+    <div class="intro-fade"></div>
+  </section>
+
+  <main class="site-shell" id="home" aria-hidden="true">
+    <header class="topbar">
+      <a class="brand" href="#home" aria-label="NUVORA Home">
+        <img src="assets/nuvora-logo.png" alt="">
+        <span><strong>Nuvora</strong><small>Digital Store</small></span>
+      </a>
+      <nav class="desktop-nav" aria-label="Main navigation">
+        <a class="nav-link active" href="#home">⌂ <span>Home</span></a>
+        <a class="nav-link" href="#menu">♟ <span>Shop</span></a>
+        <a class="nav-link" href="#footer">◉ <span>Orders</span></a>
+        <a class="nav-link" href="#footer">♧ <span>Support</span></a>
+      </nav>
+      <button class="icon-button theme-button" id="themeToggle" aria-label="Toggle visual theme">☾</button>
+      <button class="mobile-menu-button" id="mobileMenuButton" aria-label="Open navigation" aria-expanded="false">☰</button>
+    </header>
+
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">WELCOME TO</p>
+        <h1>Nuvora</h1>
+        <h2>Digital Store</h2>
+        <p class="hero-tagline">Play <i>•</i> Buy <i>•</i> Enjoy <span>✦</span></p>
+        <a class="primary-button" href="#menu">Explore Store <span>→</span></a>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="art-glow"></div>
+        <div class="art-orbit orbit-one"></div>
+        <div class="art-orbit orbit-two"></div>
+        <div class="art-symbol">✧</div>
+        <div class="art-caption">DREAM BIG<br><em>PLAY BETTER</em></div>
+      </div>
+    </section>
+
+    <section class="conversation-section" id="menu">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">YOUR DIGITAL EXPERIENCE</p>
+          <h2>Choose your destination</h2>
+        </div>
+        <span class="online-indicator"><i></i> Online</span>
+      </div>
+
+      <div class="chat-layout">
+        <div class="chat-window" aria-label="NUVORA menu conversation">
+          <div class="chat-message bot-message">
+            <div class="avatar"><img src="assets/nuvora-logo.png" alt=""></div>
+            <div class="bubble">
+              <strong>👋 Welcome to Nuvora!</strong>
+              <p>Please choose a category below.</p>
+              <time>NOW</time>
+            </div>
+          </div>
+          <div class="chat-message user-message" id="selectedMessage" hidden>
+            <div class="bubble user-bubble"><span id="selectedText"></span><time>NOW ✓✓</time></div>
+          </div>
+          <div class="chat-message bot-message response-message" id="responseMessage" hidden>
+            <div class="avatar"><img src="assets/nuvora-logo.png" alt=""></div>
+            <div class="bubble">
+              <strong id="responseTitle">Great choice!</strong>
+              <p id="responseBody">This section will be prepared in a future stage.</p>
+              <time>NOW</time>
+            </div>
+          </div>
+          <div class="chat-input" aria-label="Message area">
+            <span class="input-icon">✧</span>
+            <span>Choose an option from the menu…</span>
+            <span class="send-icon">➤</span>
+          </div>
+        </div>
+
+        <aside class="quick-menu">
+          <div class="quick-menu-title"><span class="crown">♛</span><h3>Quick Menu</h3></div>
+          <div class="menu-options" id="menuOptions">
+            <button class="menu-option option-left" data-choice="Top-up Games" data-description="Explore the game top-up section. Product lists and ordering will be added in a later approved stage.">
+              <span class="option-icon">◇</span><strong>Top-up<br>Games</strong>
+            </button>
+            <button class="menu-option option-right" data-choice="Special Bundle" data-description="Discover special digital bundles. Bundle details will be added in a later approved stage.">
+              <span class="option-icon">♔</span><strong>Special<br>Bundle</strong>
+            </button>
+            <button class="menu-option option-left" data-choice="Fashion Store" data-description="Visit the NUVORA fashion area. Its contents will be planned separately.">
+              <span class="option-icon">✧</span><strong>Fashion<br>Store</strong>
+            </button>
+            <button class="menu-option option-right" data-choice="Support" data-description="Support information and contact options will be added in a later approved stage.">
+              <span class="option-icon">◉</span><strong>Support</strong>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <footer class="footer" id="footer">
+      <a class="brand footer-brand" href="#home">
+        <img src="assets/nuvora-logo.png" alt="">
+        <span><strong>Nuvora</strong><small>Digital Store</small></span>
+      </a>
+      <p><span class="shield">⬡</span> Fast <i>•</i> Secure <i>•</i> Trusted</p>
+      <span class="footer-mark">NUVORA ✦</span>
+    </footer>
+  </main>
+  <script src="app.js" defer></script>
+</body>
+</html>
