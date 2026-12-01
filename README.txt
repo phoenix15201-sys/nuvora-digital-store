@@ -15,3 +15,12 @@ Scope:
 - Responsive desktop/mobile homepage.
 - Main menu and chat-inspired selection concept.
 - No product cards, subcategories, prices, game ID, payment, or order processing.
+
+
+STAGE 2 UPDATE
+- Added working chat-inspired category navigation for all four main categories.
+- Added subcategory selection menus and a Back to Categories control.
+- Bot message text is black on a translucent light-purple glass bubble.
+- Customer message text remains white on a translucent purple bubble.
+- Product listings, prices, customer details and checkout are intentionally not included (future stages).
+- The original loading intro and vortex animation styles are preserved.

@@ -61,50 +61,43 @@
         <span class="online-indicator"><i></i> Online</span>
       </div>
 
-      <div class="chat-layout">
-        <div class="chat-window" aria-label="NUVORA menu conversation">
-          <div class="chat-message bot-message">
-            <div class="avatar"><img src="assets/nuvora-logo.png" alt=""></div>
-            <div class="bubble">
-              <strong>👋 Welcome to Nuvora!</strong>
-              <p>Please choose a category below.</p>
-              <time>NOW</time>
+      <div class="chat-layout stage2-chat-layout">
+        <div class="chat-window stage2-chat-window" aria-label="NUVORA menu conversation">
+          <div class="chat-thread" id="chatThread" aria-live="polite" aria-relevant="additions">
+            <div class="chat-message bot-message">
+              <div class="avatar"><img src="assets/nuvora-logo.png" alt="NUVORA"></div>
+              <div class="bubble bot-bubble">
+                <strong>👋 Welcome to NUVORA!</strong>
+                <p>Please choose a category below.</p>
+                <time>NOW</time>
+              </div>
             </div>
           </div>
-          <div class="chat-message user-message" id="selectedMessage" hidden>
-            <div class="bubble user-bubble"><span id="selectedText"></span><time>NOW ✓✓</time></div>
-          </div>
-          <div class="chat-message bot-message response-message" id="responseMessage" hidden>
-            <div class="avatar"><img src="assets/nuvora-logo.png" alt=""></div>
-            <div class="bubble">
-              <strong id="responseTitle">Great choice!</strong>
-              <p id="responseBody">This section will be prepared in a future stage.</p>
-              <time>NOW</time>
-            </div>
-          </div>
-          <div class="chat-input" aria-label="Message area">
+          <div class="chat-input" aria-label="Menu selection instructions">
             <span class="input-icon">✧</span>
-            <span>Choose an option from the menu…</span>
+            <span>Select an option to continue…</span>
             <span class="send-icon">➤</span>
           </div>
         </div>
 
-        <aside class="quick-menu">
-          <div class="quick-menu-title"><span class="crown">♛</span><h3>Quick Menu</h3></div>
+        <aside class="quick-menu stage2-quick-menu">
+          <div class="quick-menu-title"><span class="crown">♛</span><h3 id="quickMenuTitle">Quick Menu</h3></div>
+          <p class="menu-hint" id="menuHint">Choose a category to get started.</p>
           <div class="menu-options" id="menuOptions">
-            <button class="menu-option option-left" data-choice="Top-up Games" data-description="Explore the game top-up section. Product lists and ordering will be added in a later approved stage.">
+            <button class="menu-option option-left" data-category="games" data-choice="Top-up Games" aria-pressed="false">
               <span class="option-icon">◇</span><strong>Top-up<br>Games</strong>
             </button>
-            <button class="menu-option option-right" data-choice="Special Bundle" data-description="Discover special digital bundles. Bundle details will be added in a later approved stage.">
+            <button class="menu-option option-right" data-category="bundle" data-choice="Special Bundle" aria-pressed="false">
               <span class="option-icon">♔</span><strong>Special<br>Bundle</strong>
             </button>
-            <button class="menu-option option-left" data-choice="Fashion Store" data-description="Visit the NUVORA fashion area. Its contents will be planned separately.">
+            <button class="menu-option option-left" data-category="fashion" data-choice="Fashion Store" aria-pressed="false">
               <span class="option-icon">✧</span><strong>Fashion<br>Store</strong>
             </button>
-            <button class="menu-option option-right" data-choice="Support" data-description="Support information and contact options will be added in a later approved stage.">
+            <button class="menu-option option-right" data-category="support" data-choice="Support" aria-pressed="false">
               <span class="option-icon">◉</span><strong>Support</strong>
             </button>
           </div>
+          <button class="back-to-categories" id="backToCategories" type="button" hidden>← Back to Categories</button>
         </aside>
       </div>
     </section>
