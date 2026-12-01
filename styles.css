@@ -35,11 +35,20 @@ body.light-mode{--bg:#10091b;--panel:rgba(34,19,52,.85);--text:#fff;--muted:#d0c
 .user-message{justify-content:flex-end;}
 .user-message .bubble{border-radius:17px 17px 5px 17px;}
 .stage2-chat-layout{align-items:start;}
-.stage2-chat-window{min-height:390px;}
+.stage2-chat-window{height:clamp(390px,58vh,560px);min-height:0;display:flex;flex-direction:column;overflow:hidden;}
 .menu-hint{font-size:12px;line-height:1.5;color:#cbb9dc;margin:0 0 13px;}
 .subcategory-option{min-height:76px;padding:12px;text-align:center;font-size:12px;line-height:1.35;}
 .menu-option[aria-pressed="true"]{border-color:#d0a0ff;background:rgba(118,45,183,.48);box-shadow:0 0 18px rgba(172,101,255,.3);}
 .back-to-categories{width:100%;margin-top:14px;padding:11px 14px;border:1px solid rgba(192,139,255,.62);border-radius:13px;background:rgba(145,76,205,.14);color:#f5eaff;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;transition:background .2s,border-color .2s;}
 .back-to-categories:hover,.back-to-categories:focus-visible{background:rgba(145,76,205,.3);border-color:#d4aaff;outline:none;}
 .back-to-categories[hidden]{display:none;}
-@media(max-width:760px){.stage2-chat-layout{grid-template-columns:1fr;}.stage2-quick-menu{order:-1;}.stage2-chat-window{min-height:330px;}.chat-thread{min-height:210px;}.subcategory-option{min-height:70px;font-size:11px;}}
+@media(max-width:760px){.stage2-chat-layout{grid-template-columns:1fr;}.stage2-quick-menu{order:-1;}.stage2-chat-window{height:clamp(340px,58vh,500px);min-height:0;}.chat-thread{min-height:0;}.subcategory-option{min-height:70px;font-size:11px;}}
+
+/* Stage 2 chat-history fix: keep the conversation viewport bounded and scroll its history internally. */
+.stage2-chat-window{height:clamp(390px,58vh,560px);min-height:0;display:flex;flex-direction:column;overflow:hidden;}
+.stage2-chat-window .chat-thread{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-behavior:smooth;padding:2px 8px 12px 2px;scrollbar-width:thin;scrollbar-color:rgba(174,112,255,.65) rgba(255,255,255,.04);}
+.stage2-chat-window .chat-thread::-webkit-scrollbar{width:6px;}
+.stage2-chat-window .chat-thread::-webkit-scrollbar-track{background:rgba(255,255,255,.04);border-radius:8px;}
+.stage2-chat-window .chat-thread::-webkit-scrollbar-thumb{background:rgba(174,112,255,.55);border-radius:8px;}
+.stage2-chat-window .chat-input{flex:0 0 auto;margin-top:12px;}
+@media(max-width:760px){.stage2-chat-window{height:clamp(340px,58vh,500px);min-height:0;}.stage2-chat-window .chat-thread{min-height:0;}}

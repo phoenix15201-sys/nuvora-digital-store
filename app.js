@@ -79,7 +79,8 @@
     bubble.appendChild(time);
     message.appendChild(bubble);
     thread.appendChild(message);
-    message.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' });
+    // Scroll only the chat history area; never move the whole webpage.
+    thread.scrollTo({ top: thread.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' });
     return message;
   }
 
