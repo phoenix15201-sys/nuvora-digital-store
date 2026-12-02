@@ -1,0 +1,660 @@
+[
+  {
+    "product_id": "A26B2751330CE793",
+    "category": "🎮 Discord Nitro",
+    "product_name": "Nitro 1 Month (with link)",
+    "price": 39000,
+    "image": "assets/products/animated/gaming/nitro.gif"
+  },
+  {
+    "product_id": "36727CD159AB0422",
+    "category": "🎮 Discord Nitro",
+    "product_name": "Nitro 1 Month (with login)",
+    "price": 29000,
+    "image": "assets/products/animated/gaming/nitro.gif"
+  },
+  {
+    "product_id": "8DE09E19BD3744ED",
+    "category": "🎮 Discord Nitro",
+    "product_name": "Nitro Basic",
+    "price": null,
+    "image": "assets/products/animated/gaming/nitro.gif"
+  },
+  {
+    "product_id": "80721481EFBE8DD9",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "60 UC",
+    "price": 5000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "77059CAF581620D2",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "120 UC",
+    "price": 10000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "B29DDFAFCBC375BF",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "180 UC",
+    "price": 15000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "CA7D60AE7E97D026",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "325 UC",
+    "price": 24500,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "EC6270C5CE67DE8D",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "385 UC",
+    "price": 29500,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "03D2994147346F60",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "660 UC",
+    "price": 46000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "6ABADDFCAACAECA4",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "720 UC",
+    "price": 51000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "C9C27D6FC183DAC1",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "1,800 UC",
+    "price": 118000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "455C2BE066831ED3",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "3,850 UC",
+    "price": 235000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "5BB7A1581C8928D6",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "5,650 UC",
+    "price": 353000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "7F5A3D6D37F6AEEB",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "8,100 UC",
+    "price": 440000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "23DE67EB706896BD",
+    "category": "🎮 PUBG Mobile UC",
+    "product_name": "16,200 UC",
+    "price": 880000,
+    "image": "assets/products/animated/gaming/pubg-uc.gif"
+  },
+  {
+    "product_id": "CEE0346F48992DB8",
+    "category": "💎 Double Diamond",
+    "product_name": "50+50",
+    "price": 4600,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "10CE27A4F8C3F11E",
+    "category": "💎 Double Diamond",
+    "product_name": "150+150",
+    "price": 13700,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "1B136B7AE20DC1A5",
+    "category": "💎 Double Diamond",
+    "product_name": "250+250",
+    "price": 22100,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "A1D35C9D9A03366F",
+    "category": "💎 Double Diamond",
+    "product_name": "500+500",
+    "price": 45200,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "B9979DDF799FF520",
+    "category": "💎 Normal Diamond",
+    "product_name": "172 Diamonds",
+    "price": 14300,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "58805B5433E59AE1",
+    "category": "💎 Normal Diamond",
+    "product_name": "257 Diamonds",
+    "price": 20900,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "58CE09540B986023",
+    "category": "💎 Normal Diamond",
+    "product_name": "343 Diamonds",
+    "price": 28100,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "BBE31C7E10F2BD8B",
+    "category": "💎 Normal Diamond",
+    "product_name": "429 Diamonds",
+    "price": 35200,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "0CFBBB409E8A939D",
+    "category": "💎 Normal Diamond",
+    "product_name": "514 Diamonds",
+    "price": 41700,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "2D6318695605EAD6",
+    "category": "💎 Normal Diamond",
+    "product_name": "600 Diamonds",
+    "price": 48900,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "C9559A2C525577FD",
+    "category": "💎 Normal Diamond",
+    "product_name": "706 Diamonds",
+    "price": 56300,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "0E01EC125DAA1A40",
+    "category": "💎 Normal Diamond",
+    "product_name": "792 Diamonds",
+    "price": 63500,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "3960FAEDAC8D9E3A",
+    "category": "💎 Normal Diamond",
+    "product_name": "878 Diamonds",
+    "price": 70600,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "9E29EBD44EEB29FA",
+    "category": "💎 Normal Diamond",
+    "product_name": "963 Diamonds",
+    "price": 77100,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "DEC34983DECC0642",
+    "category": "💎 Normal Diamond",
+    "product_name": "1049 Diamonds",
+    "price": 84300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "818D0F8EE70693D8",
+    "category": "💎 Normal Diamond",
+    "product_name": "1135 Diamonds",
+    "price": 91400,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "F97E63098B380A68",
+    "category": "💎 Normal Diamond",
+    "product_name": "1220 Diamonds",
+    "price": 98000,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "15E3F508FAD3059F",
+    "category": "💎 Normal Diamond",
+    "product_name": "1412 Diamonds",
+    "price": 112500,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "AB65C044261935D8",
+    "category": "💎 Normal Diamond",
+    "product_name": "1584 Diamonds",
+    "price": 126800,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "31443D9B5151EC3F",
+    "category": "💎 Normal Diamond",
+    "product_name": "2195 Diamonds",
+    "price": 170100,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "50343D096F1A1FA8",
+    "category": "💎 Normal Diamond",
+    "product_name": "3688 Diamonds",
+    "price": 283700,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "FD629E4C080DA63F",
+    "category": "💎 Normal Diamond",
+    "product_name": "4394 Diamonds",
+    "price": 340000,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "B76DF37408CE1FCA",
+    "category": "💎 Normal Diamond",
+    "product_name": "5532 Diamonds",
+    "price": 428000,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "600E97A158389428",
+    "category": "💎 Normal Diamond",
+    "product_name": "9288 Diamonds",
+    "price": 711100,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "266AC81D8E4326C3",
+    "category": "🌟 Special Bundle",
+    "product_name": "Weekly Pass",
+    "price": 9000,
+    "image": "assets/products/animated/gaming/mlbb-weekly.gif"
+  },
+  {
+    "product_id": "46D945BFBFC04AC7",
+    "category": "🌟 Special Bundle",
+    "product_name": "Weekly Elite Bundle",
+    "price": 4600,
+    "image": "assets/products/mlbb/diamond-premium.webp"
+  },
+  {
+    "product_id": "80ADF8330C584E9A",
+    "category": "🌟 Special Bundle",
+    "product_name": "Monthly Epic Bundle",
+    "price": 23000,
+    "image": "assets/products/mlbb/diamond-premium.webp"
+  },
+  {
+    "product_id": "595DA77740980CE8",
+    "category": "🌟 Special Bundle",
+    "product_name": "Twilight Pass",
+    "price": 47100,
+    "image": "assets/products/mlbb/diamond-premium.webp"
+  },
+  {
+    "product_id": "1604ED81A623C26B",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "202 Diamonds (184)",
+    "price": 13800,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "8F849340063D393A",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "404 Diamonds (367)",
+    "price": 27300,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "0F144B54AD08819E",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "606 Diamonds (551)",
+    "price": 40800,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "2FBBF93EDC6C79E3",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "829 Diamonds",
+    "price": 46300,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "25AD245F54349586",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "1031 Diamonds",
+    "price": 59300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "E665844944B57472",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "1233 Diamonds",
+    "price": 71800,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "0245D83BF4D6D8FD",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "1658 Diamonds",
+    "price": 96300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "A09B7C52DEDC6912",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "2157 Diamonds",
+    "price": 120300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "F376E40F108532CE",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "2986 Diamonds",
+    "price": 168300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "F6813F44B342E088",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "3489 Diamonds (2932)",
+    "price": 210300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "B0B859BF52AA8235",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "4362 Diamonds (3666)",
+    "price": 240300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "EDF275D06AF71364",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "5191 Diamonds (4400)",
+    "price": 290300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "F8912F6FC3946FAC",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "6598 Diamonds (7330)",
+    "price": 370300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "5680A0F98956553D",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "8796 Diamonds (7330)",
+    "price": 480300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "D017C9A4B14B2CF8",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "9625 Diamonds",
+    "price": 510300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "7A3E2CF8E60EB797",
+    "category": "🇲🇲 Myanmar Server Only Diamond",
+    "product_name": "10953 Diamonds",
+    "price": 560300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "79CB9B163578C307",
+    "category": "♟ MCGG Diamond",
+    "product_name": "78+8",
+    "price": 7300,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "362B0507F47AC989",
+    "category": "♟ MCGG Diamond",
+    "product_name": "156+16",
+    "price": 14600,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "4E5955AA159E4DDB",
+    "category": "♟ MCGG Diamond",
+    "product_name": "234+23",
+    "price": 21800,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "60E7A9ADE6BB6F10",
+    "category": "♟ MCGG Diamond",
+    "product_name": "310+34",
+    "price": 29200,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "ECA7AD4F268EDFFC",
+    "category": "♟ MCGG Diamond",
+    "product_name": "465+51",
+    "price": 43700,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "53D358FBBC98CE24",
+    "category": "♟ MCGG Diamond",
+    "product_name": "625+81",
+    "price": 58300,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "E6F58935D0AE8513",
+    "category": "♟ MCGG Diamond",
+    "product_name": "1160+186",
+    "price": 109300,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "E9B3FE7EA2318D5A",
+    "category": "♟ MCGG Diamond",
+    "product_name": "1547+278",
+    "price": 145700,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "D346773ABD099C6D",
+    "category": "♟ MCGG Diamond",
+    "product_name": "1860+335",
+    "price": 174800,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "CD0B564DF52F2D5B",
+    "category": "♟ MCGG Diamond",
+    "product_name": "3099+589",
+    "price": 291400,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "0C3F37D7692BE550",
+    "category": "♟ MCGG Diamond",
+    "product_name": "4649+883",
+    "price": 437000,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "4A4E14352537F9BF",
+    "category": "♟ MCGG Diamond",
+    "product_name": "7740+1548",
+    "price": 728400,
+    "image": "assets/products/animated/gaming/diamond-bag.gif"
+  },
+  {
+    "product_id": "F582EC8EDCA8EA86",
+    "category": "♟ MCGG Diamond",
+    "product_name": "Double Diamond 50",
+    "price": 4700,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "AF76E64FD56EDD4D",
+    "category": "♟ MCGG Diamond",
+    "product_name": "Double Diamond 150",
+    "price": 14000,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "30DC472CC70C79DB",
+    "category": "♟ MCGG Diamond",
+    "product_name": "Double Diamond 250",
+    "price": 23400,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "2A3FD74D5F6EF0A6",
+    "category": "♟ MCGG Diamond",
+    "product_name": "Double Diamond 500",
+    "price": 46700,
+    "image": "assets/products/animated/gaming/diamonds.gif"
+  },
+  {
+    "product_id": "1CCD441A7C1221C0",
+    "category": "♟ MCGG Diamond",
+    "product_name": "Weekly Diamond Pass",
+    "price": 9400,
+    "image": "assets/products/animated/gaming/weekly-star.gif"
+  },
+  {
+    "product_id": "028F28BC77D8B08E",
+    "category": "♟ MCGG Diamond",
+    "product_name": "Lukas Battle Bounty",
+    "price": 4700,
+    "image": "assets/products/mcgg/diamond-chest.webp"
+  },
+  {
+    "product_id": "6EDAB5F9E0902663",
+    "category": "♟ MCGG Diamond",
+    "product_name": "Battle for Discounts",
+    "price": 4700,
+    "image": "assets/products/mcgg/diamond-chest.webp"
+  },
+  {
+    "product_id": "fashion-1",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Always Hunter LS (Navy)",
+    "price": 33500,
+    "image": "assets/products/animated/fashion-1.gif"
+  },
+  {
+    "product_id": "fashion-2",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Always Hunter LS (Purple)",
+    "price": 33500,
+    "image": "assets/products/animated/fashion-2.gif"
+  },
+  {
+    "product_id": "fashion-3",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Cross Emblem LS",
+    "price": 36500,
+    "image": "assets/products/animated/fashion-3.gif"
+  },
+  {
+    "product_id": "fashion-4",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Wide Pants (Front Script)",
+    "price": 36000,
+    "image": "assets/products/fashion-4.webp"
+  },
+  {
+    "product_id": "fashion-5",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Wide Pants (Side Script)",
+    "price": 36000,
+    "image": "assets/products/animated/fashion-5.gif"
+  },
+  {
+    "product_id": "fashion-6",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Grace Rise T-Shirt",
+    "price": 37500,
+    "image": "assets/products/animated/fashion-6.gif"
+  },
+  {
+    "product_id": "fashion-7",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Motion Butterfly LS",
+    "price": 38500,
+    "image": "assets/products/animated/fashion-7.gif"
+  },
+  {
+    "product_id": "fashion-8",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Butterfly Chaos LS",
+    "price": 36500,
+    "image": "assets/products/animated/fashion-8.gif"
+  },
+  {
+    "product_id": "fashion-9",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "RulTrex LS",
+    "price": 36500,
+    "image": "assets/products/animated/fashion-9.gif"
+  },
+  {
+    "product_id": "fashion-10",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Always Hunter LS (Red)",
+    "price": 36500,
+    "image": "assets/products/animated/fashion-10.gif"
+  },
+  {
+    "product_id": "fashion-11",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Cross Graphic LS",
+    "price": 37500,
+    "image": "assets/products/animated/fashion-11.gif"
+  },
+  {
+    "product_id": "fashion-12",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Skeleton LS",
+    "price": 37500,
+    "image": "assets/products/animated/fashion-12.gif"
+  },
+  {
+    "product_id": "fashion-13",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "White Butterfly LS",
+    "price": 37500,
+    "image": "assets/products/animated/fashion-13.gif"
+  },
+  {
+    "product_id": "fashion-14",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Blue Horse LS",
+    "price": 37500,
+    "image": "assets/products/animated/fashion-14.gif"
+  },
+  {
+    "product_id": "fashion-15",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Triple Star (Pink)",
+    "price": 31000,
+    "image": "assets/products/animated/fashion-15.gif"
+  },
+  {
+    "product_id": "fashion-16",
+    "category": "⛧ 𝙉𝙐𝙑𝙊𝙍𝘼 | 𝙁𝘼𝙎𝙃𝙄𝙊𝙉",
+    "product_name": "Triple Star (Blue)",
+    "price": 31000,
+    "image": "assets/products/animated/fashion-16.gif"
+  }
+]

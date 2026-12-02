@@ -6,17 +6,13 @@
   <meta name="theme-color" content="#080510">
   <meta name="description" content="NUVORA Digital Store — Play, Buy, Enjoy.">
   <title>NUVORA — Digital Store</title>
-  <link rel="preload" href="assets/nuvora-loading-art.png" as="image">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="preload" href="assets/loading-vortex.gif" as="image">
+  <link rel="stylesheet" href="styles.css?v=5.4">
 </head>
 <body>
   <!-- Intro: artwork and logo stay still; only the vortex rings rotate. -->
   <section class="intro" id="intro" aria-label="Loading NUVORA">
-    <div class="intro-artwork"></div>
-    <div class="intro-vortex intro-vortex-one"></div>
-    <div class="intro-vortex intro-vortex-two"></div>
-    <div class="intro-vortex intro-vortex-three"></div>
-    <div class="intro-fade"></div>
+    <div class="intro-scene"><img class="intro-ring-gif" src="assets/loading-vortex.gif" alt=""><img class="intro-logo" src="assets/nuvora-logo.png" alt="NUVORA"></div>
   </section>
 
   <main class="site-shell" id="home" aria-hidden="true">
@@ -111,6 +107,6 @@
       <span class="footer-mark">NUVORA ✦</span>
     </footer>
   </main>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=5.4" defer></script>
 </body>
 </html>
