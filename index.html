@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="assets/nuvora-logo.png">
   <link rel="apple-touch-icon" href="assets/nuvora-logo.png">
   <link rel="preload" href="assets/loading-vortex.gif" as="image">
-  <link rel="stylesheet" href="styles.css?v=5.4.1-clean">
+  <link rel="stylesheet" href="styles.css?v=final-review1">
 </head>
 <body>
   <!-- Intro: animated vortex only; logo reserved for small icons. -->
@@ -41,13 +41,6 @@
         <p class="hero-tagline">Play <i>•</i> Buy <i>•</i> Enjoy <span>✦</span></p>
         <a class="primary-button" href="#menu">Explore Store <span>→</span></a>
       </div>
-      <div class="hero-art" aria-hidden="true">
-        <div class="art-glow"></div>
-        <div class="art-orbit orbit-one"></div>
-        <div class="art-orbit orbit-two"></div>
-        <div class="art-symbol">✧</div>
-        <div class="art-caption">DREAM BIG<br><em>PLAY BETTER</em></div>
-      </div>
     </section>
 
     <section class="conversation-section" id="menu">
@@ -58,6 +51,14 @@
         </div>
         <span class="online-indicator"><i></i> Online</span>
       </div>
+
+      <form id="catalogueSearch" class="catalogue-search" role="search">
+        <input id="catalogueQuery" type="search" aria-label="Search all products" placeholder="Search games, diamonds, fashion…">
+        <button type="submit">⌕ Search</button>
+      </form>
+
+      <p id="catalogueStatus" role="status"></p>
+      <div id="catalogueResults" class="catalogue-results"></div>
 
       <div class="chat-layout stage2-chat-layout">
         <div class="chat-window stage2-chat-window" aria-label="NUVORA menu conversation">
@@ -109,6 +110,6 @@
       <span class="footer-mark">NUVORA ✦</span>
     </footer>
   </main>
-  <script src="app.js?v=4b" defer></script>
+  <script src="app.js?v=final-review1" defer></script>
 </body>
 </html>
