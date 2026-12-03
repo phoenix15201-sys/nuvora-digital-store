@@ -1,2 +1,3 @@
-Stage 3 final V5.4. Upload root files and assets preserving paths. Old remote assets need not be deleted. Payment remains preview only.
-Removed unused assets from ZIP: 40
+NUVORA Stage 1–3 clean install V5.4.1
+Back up the original repository first. Extract ZIP. Upload contents to the configured GitHub Pages publishing branch and folder, not the ZIP or enclosing folder. Preserve exact assets paths and case. Include .nojekyll if possible. Do not delete .git or change Pages settings. Remove obsolete website files only after backup. Wait for Pages deployment to succeed. Open the website and assets/products/animated/gaming/diamonds.gif directly. Stage 4 payment remains preview only; do not upload backend secrets, bot.py or Code.gs here.
+94 products, 41 image assets. Existing design and API URL preserved. Cache version updated.
