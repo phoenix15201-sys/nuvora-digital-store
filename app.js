@@ -247,7 +247,7 @@
   const toolButton=(parent,text,fn)=>{const b=node('button',text);b.type='button';b.className='space-back';b.onclick=fn;parent.append(b);return b;};
   function toolField(parent,label,placeholder='',type='text'){const l=node('label',label),f=node('input');f.placeholder=placeholder;f.type=type;f.autocomplete='off';l.append(f);parent.append(l);return f;}
   function toolPanel(title){if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}if(trackingRefreshTimer){clearInterval(trackingRefreshTimer);trackingRefreshTimer=null;}out.hidden=false;out.replaceChildren(node('h3',title));return out;}
-  function runTool(parent,label,fn){const status=node('p');const b=toolButton(parent,label,async()=>{b.disabled=true;try{await fn(status);}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});parent.append(status);return status;}
+  function runTool(parent,label,fn){const status=node('p');const b=toolButton(parent,label,async()=>{b.disabled=true;status.textContent='Saving / loading…';try{await fn(status);if(status.textContent==='Saving / loading…')status.textContent='Done';}catch(e){status.textContent=e.message;}finally{b.disabled=false;}});parent.append(status);return status;}
   function messages(parent,admin=false,presetOrderId=''){
     if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}
     const keyLabel=node('label',admin?'Order ID':'Order tracking key');const key=node('input');key.autocomplete='off';key.value=presetOrderId;
@@ -295,7 +295,7 @@
     };
     img.src=path;
   }
-  function fashionUploadField(parent,preview){const f=toolField(parent,'Choose product image (optional)','','file');f.accept='image/jpeg,image/png,image/webp,image/gif';let url;f.onchange=()=>{if(url)URL.revokeObjectURL(url);preview.onerror=null;delete preview.dataset.productSource;if(f.files[0]){url=URL.createObjectURL(f.files[0]);preview.src=url;preview.hidden=false;}};return f;}
+  function fashionUploadField(parent,preview){const f=toolField(parent,'Choose product image (optional)','','file');f.accept='image/jpeg,image/png,image/webp,image/gif';let url;const original=preview.dataset.productSource;const clear=toolButton(parent,'Remove selected image',()=>{f.value='';f.onchange();});f.onchange=()=>{if(url)URL.revokeObjectURL(url);preview.onerror=null;delete preview.dataset.productSource;if(f.files[0]){url=URL.createObjectURL(f.files[0]);preview.src=url;preview.hidden=false;}else if(original){setProductImage(preview,original);preview.hidden=false;}else{preview.removeAttribute('src');preview.hidden=true;}};return f;}
   async function fashionUploadData(input){const f=input.files[0];if(!f)return {};if(f.size>2*1024*1024||!['image/jpeg','image/png','image/webp','image/gif'].includes(f.type))throw Error('Choose JPG, PNG, WEBP or GIF up to 2 MB');const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f);});return {image_upload:data,image_mime:f.type};}
   async function renderFashionManager(parent){
     const note=node('p','Fashion changes save to the shared Product sheet. Telegram Bot syncs the updated Fashion catalogue within about 60 seconds. Choose a photo from your device and save. New images appear after GitHub Pages publishes the commit.');parent.append(note);
