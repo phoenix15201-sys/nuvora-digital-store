@@ -217,7 +217,29 @@
     panel.append(node('p',p.category+' · '+Number(p.price).toLocaleString()+' Ks'));
     const review=node('section');review.className='order-review';panel.append(review);checkout([{p,ids:[]}],review);
   }
-  async function renderProducts(item, targetId=null) {
+
+  async function renderDiscordCatalog(){
+    const token=++generation; panel.hidden=false; panel.classList.remove('fashion-space'); document.body.classList.add('shopping-open'); panel.replaceChildren();
+    const back=node('button','← Main Space'); back.className='space-back'; back.onclick=()=>{generation++;panel.hidden=true;document.body.classList.remove('shopping-open');};
+    const nitro=node('button','Discord Nitro'); nitro.className='space-back'; nitro.onclick=()=>renderProducts('Discord',null,true);
+    const status=node('p','Loading Discord Shop…'); panel.append(back,nitro,node('h3','Discord Shop'),status);
+    const details=document.createElement('details'); details.open=true; details.append(node('summary','Price Guide')); const prices=node('p',"$4.99 \u2014 13,500 MMK\n$5.99 \u2014 16,000 MMK\n$6.99 \u2014 19,500 MMK\n$7.99 \u2014 22,000 MMK\n$8.99 \u2014 25,500 MMK\n$9.99 \u2014 30,000 MMK\n$11.99 \u2014 34,000 MMK"); prices.style.whiteSpace='pre-line'; details.append(prices,node('p','Reference prices only. Contact support to confirm your item.')); panel.append(details);
+    try{
+      const r=await fetch(api.replace('action=products','action=discord_catalog'),{cache:'no-store'}); const d=await r.json(); if(!d.ok||!Array.isArray(d.items))throw Error(d.error||'Unavailable'); if(token!==generation)return;
+      status.textContent='Source updated: '+d.updatedAt+' · Data from itemshop.gg';
+      const search=document.createElement('input'); search.placeholder='Search Discord items'; search.setAttribute('aria-label','Search Discord items');
+      const select=document.createElement('select'); select.setAttribute('aria-label','Item type'); for(const type of ['All',...new Set(d.items.map(i=>i.type))]){const o=node('option',type);o.value=type;select.append(o);}
+      const grid=document.createElement('div'); grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px';
+      const more=node('button','Load more'); more.className='space-back'; panel.append(search,select,grid,more);
+      let filtered=[],offset=0; const observer=new IntersectionObserver(entries=>{if(token!==generation){observer.disconnect();return;}if(entries.some(e=>e.isIntersecting))append();},{rootMargin:'200px'});
+      function append(){if(token!==generation)return;for(const i of filtered.slice(offset,offset+24)){const card=document.createElement('article');card.style.cssText='padding:10px;border:1px solid #7775;border-radius:12px;overflow-wrap:anywhere';if(i.image){const img=document.createElement('img');img.src=i.image;img.alt=i.name;img.loading='lazy';img.style.cssText='width:100%;height:110px;object-fit:contain';card.append(img);}card.append(node('h4',i.name),node('p',i.type),node('small',i.collection));grid.append(card);}offset=Math.min(offset+24,filtered.length);more.hidden=offset>=filtered.length; if(more.hidden)observer.unobserve(more);}
+      function reset(){observer.unobserve(more);grid.replaceChildren();offset=0;const q=search.value.toLowerCase();filtered=d.items.filter(i=>(select.value==='All'||i.type===select.value)&&[i.name,i.collection,i.type].join(' ').toLowerCase().includes(q));append();if(!filtered.length)grid.append(node('p','No items found'));if(!more.hidden)observer.observe(more);}
+      more.onclick=append;search.oninput=reset;select.onchange=reset;reset();
+    }catch(e){if(token===generation)status.textContent='Discord catalogue unavailable. Please try again later.';}
+  }
+
+  async function renderProducts(item, targetId=null, legacyDiscord=false) {
+    if(item==='Discord'&&!targetId&&!legacyDiscord)return renderDiscordCatalog();
     const token=++generation; panel.hidden=false; panel.classList.remove('fashion-space'); document.body.classList.add('shopping-open'); panel.textContent='Loading catalogue…';
     let rows, live;
     try { ({rows,live}=await browseCatalogue()); }
