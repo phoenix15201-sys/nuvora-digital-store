@@ -10,6 +10,17 @@
   <link rel="apple-touch-icon" href="assets/nuvora-logo.png">
   <link rel="preload" href="assets/loading-vortex.gif" as="image">
   <link rel="stylesheet" href="styles.css?v=fintech-review2">
+  <style>
+    /* Compact product artwork; preserve aspect ratio and animation. */
+    .stage3-products .product-rail .item-art { max-width: 240px !important; max-height: 220px !important; margin-inline: auto; }
+    .stage3-products .product-rail .item-art img { width: 100% !important; height: auto !important; max-height: 220px !important; object-fit: contain !important; }
+    .stage3-products .product-grid .item-art { max-width: 96px !important; max-height: 96px !important; margin-inline: auto; }
+    .stage3-products .product-grid .item-art img { width: 100% !important; height: auto !important; max-height: 96px !important; object-fit: contain !important; }
+    .stage3-products .quick-purchase-art { max-width: min(240px, 100%) !important; max-height: 220px !important; object-fit: contain !important; }
+    .catalogue-result img { max-width: 56px !important; max-height: 56px !important; object-fit: contain !important; }
+    .mlbb-menu-cover { max-width: 120px !important; max-height: 100px !important; object-fit: contain !important; }
+    @media(max-width:600px) { .stage3-products .product-rail .item-art, .stage3-products .product-rail .item-art img { max-height: 160px !important; } .stage3-products .product-grid .item-art, .stage3-products .product-grid .item-art img { max-height: 72px !important; } }
+  </style>
 </head>
 <body>
   <!-- Intro: animated vortex only; logo reserved for small icons. -->
@@ -111,6 +122,6 @@
       <span class="footer-mark">NUVORA ✦</span>
     </footer>
   </main>
-  <script src="app.js?v=premium5" defer></script>
+  <script src="app.js?v=premium7" defer></script>
 </body>
 </html>

@@ -34,7 +34,7 @@
       prompt: 'Choose a bundle category.',
       items: ['Special Offers']
     },
-    premium: {title: 'Premium Item', prompt: 'Choose a premium product.', items: ['Spotify Premium','YouTube Premium','ChatGPT','Gemini','Cursor','Claude']},
+    premium: {title: 'Premium Item', prompt: 'Choose a premium product.', items: ['Discord','Spotify Premium','YouTube Premium','ChatGPT','Gemini','Cursor','Claude']},
     fashion: {
       title: 'Fashion Store',
       prompt: 'Choose a fashion category.',
@@ -100,6 +100,8 @@
       button.className = `menu-option ${index % 2 === 0 ? 'option-left' : 'option-right'} subcategory-option`;
       button.textContent = item;
       const covers={'Mobile Legends':'mlbb-cover.gif','PUBG Mobile':'pubg-cover.gif','Magic Chess: Go Go':'mcgg-cover.gif','Valorant':'valorant-cover.gif','Roblox':'roblox-cover.gif','Gaming Bundles':'gaming-bundles.jpg'};
+      const premiumCover=({"Spotify Premium": "spotify", "YouTube Premium": "youtube", "ChatGPT": "chatgpt", "Gemini": "gemini", "Cursor": "cursor", "Claude": "claude"})[item];
+      if(premiumCover){const cover=document.createElement('img');cover.className='mlbb-menu-cover';cover.src='assets/products/animated/premium/'+premiumCover+'-cover.gif';cover.alt=item;cover.loading='lazy';cover.onerror=()=>cover.remove();button.prepend(cover);}
       if(covers[item]){const cover=document.createElement('img');cover.className='mlbb-menu-cover';cover.src='assets/products/animated/gaming/'+covers[item];cover.alt='';cover.onerror=()=>cover.remove();button.prepend(cover);}
       button.addEventListener('click', () => selectSubcategory(item));
       menuOptions.appendChild(button);
@@ -152,8 +154,8 @@
       const byId=new Map(local.map(p=>[p.product_id,p]));
       const byName=new Map(local.map(p=>[p.category+'|'+p.product_name,p]));
       const rows=response.products.map(p=>{const old=byId.get(p.product_id)||byName.get(p.category+'|'+p.product_name);return {...old,...p,remote_id:p.product_id,product_id:old?.product_id||(searchText(p.category).includes('fashion')?'fashion-'+p.product_id:p.product_id),image:p.image_path||old?.image||null};});
-      return {rows:rows.filter(p=>!isDiscord(p)).map(labelAI),live:true};
-    } catch {return {rows:local.filter(p=>!isDiscord(p)).map(labelAI),live:false};}
+      return {rows:rows.map(labelAI).map(premiumArtwork),live:true};
+    } catch {return {rows:local.map(labelAI).map(premiumArtwork),live:false};}
   }
   function loadCatalogue(fresh=false){
     if(cataloguePending)return cataloguePending;
@@ -169,7 +171,7 @@
   async function browseCatalogue(){
     if(!catalogueCache || !catalogueCache.live || Date.now()-catalogueAt>=60000)return loadCatalogue(true);
     if(catalogueCache){if(Date.now()-catalogueAt>=60000||!catalogueCache.live)loadCatalogue(true).catch(()=>{});return catalogueCache;}
-    loadCatalogue().catch(()=>{});return {rows:await localCatalogue(),live:false};
+    loadCatalogue().catch(()=>{});return {rows:(await localCatalogue()).map(labelAI).map(premiumArtwork),live:false};
   }
   loadCatalogue().catch(()=>{});loadFashionViews();
   const webApi=api.split('?')[0];
@@ -185,9 +187,10 @@
   // Stage 4C search: catalogue-only, no changes to payment or order API.
   function searchText(value){return String(value??'').normalize('NFKC').toLowerCase().replace(/,/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();}
   function isDiscord(p){return /discord/i.test([p.category,p.product_name,p.menu_section].join(' '));}
+  function premiumArtwork(p){const slug=({"Spotify Premium": "spotify", "YouTube Premium": "youtube", "ChatGPT": "chatgpt", "Gemini": "gemini", "Cursor": "cursor", "Claude": "claude"})[productSection(p)];return slug?{...p,image:'assets/products/animated/premium/'+slug+'-item.gif'}:p;}
   function labelAI(p){return /^(ChatGPT|Gemini|Cursor|Claude)\b/i.test(p.product_name)&&!/ready.made account/i.test(p.product_name)?{...p,product_name:p.product_name+' — Ready-made Account'}:p;}
-  function isPremium(p){return /discord|premium item|digital subscriptions|spotify|youtube|chatgpt|gemini|cursor|claude/i.test(p.category)||p.menu_group==='Premium Item';}
-  function productSection(p){const c=searchText(p.category);if(p.product_id.startsWith('fashion-')||c.includes('fashion'))return 'Featured Collections';if(c.includes('mcgg'))return 'Magic Chess: Go Go';if(c.includes('pubg'))return 'PUBG Mobile';if(isPremium(p))return p.menu_section||p.category.replace(/^Premium Item\s*[:/| -]+/i,'');if(p.menu_section)return p.menu_section;if(c.includes('myanmar server'))return 'Myanmar Server';if(c.includes('normal diamond'))return 'Normal Diamond';if(c.includes('double diamond'))return 'Double Diamond';if(c.includes('special bundle')||c.includes('gaming bundles'))return 'Gaming Bundles';return p.category;}
+  function isPremium(p){return isDiscord(p)|| /discord|premium item|digital subscriptions|spotify|youtube|chatgpt|gemini|cursor|claude/i.test(p.category)||p.menu_group==='Premium Item';}
+  function productSection(p){if(isDiscord(p))return 'Discord';const c=searchText(p.category);if(p.product_id.startsWith('fashion-')||c.includes('fashion'))return 'Featured Collections';if(c.includes('mcgg'))return 'Magic Chess: Go Go';if(c.includes('pubg'))return 'PUBG Mobile';if(isPremium(p))return p.menu_section||p.category.replace(/^Premium Item\s*[:/| -]+/i,'');if(p.menu_section)return p.menu_section;if(c.includes('myanmar server'))return 'Myanmar Server';if(c.includes('normal diamond'))return 'Normal Diamond';if(c.includes('double diamond'))return 'Double Diamond';if(c.includes('special bundle')||c.includes('gaming bundles'))return 'Gaming Bundles';return p.category;}
   function matchesProduct(p,q){const section=productSection(p);const aliases={'Normal Diamond':'mlbb mobile legends global diamonds','Double Diamond':'mlbb mobile legends global diamonds','Myanmar Server':'mlbb mobile legends myanmar diamonds','Gaming Bundles':'mlbb mobile legends special bundle','Magic Chess: Go Go':'mcgg magic chess go go','PUBG Mobile':'pubg uc','Featured Collections':'fashion shirt clothing'};const hay=searchText([p.product_name,p.category,aliases[section]||''].join(' '));return searchText(q).split(' ').filter(Boolean).every(word=>hay.includes(word));}
   const mainSearch=document.getElementById('catalogueSearch');
   const mainQuery=document.getElementById('catalogueQuery');
