@@ -100,7 +100,7 @@
       button.className = `menu-option ${index % 2 === 0 ? 'option-left' : 'option-right'} subcategory-option`;
       button.textContent = item;
       const covers={'Mobile Legends':'mlbb-cover.gif','PUBG Mobile':'pubg-cover.gif','Magic Chess: Go Go':'mcgg-cover.gif','Valorant':'valorant-cover.gif','Roblox':'roblox-cover.gif','Gaming Bundles':'gaming-bundles.jpg'};
-      const premiumCover=({"Discord":discord", "Spotify Premium": "spotify", "YouTube Premium": "youtube", "ChatGPT": "chatgpt", "Gemini": "gemini", "Cursor": "cursor", "Claude": "claude"})[item];
+      const premiumCover=({"Discord": "discord", "Spotify Premium": "spotify", "YouTube Premium": "youtube", "ChatGPT": "chatgpt", "Gemini": "gemini", "Cursor": "cursor", "Claude": "claude"})[item];
       if(premiumCover){const cover=document.createElement('img');cover.className='mlbb-menu-cover';cover.src='assets/products/animated/premium/'+premiumCover+'-cover.gif';cover.alt=item;cover.loading='lazy';cover.onerror=()=>cover.remove();button.prepend(cover);}
       if(covers[item]){const cover=document.createElement('img');cover.className='mlbb-menu-cover';cover.src='assets/products/animated/gaming/'+covers[item];cover.alt='';cover.onerror=()=>cover.remove();button.prepend(cover);}
       button.addEventListener('click', () => selectSubcategory(item));
