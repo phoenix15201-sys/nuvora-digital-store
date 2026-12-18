@@ -56,7 +56,7 @@ function go(key){
  if(category)category.click();
  if(key==='Orders')tools.children[1].click();
  if(wallet)account(key==='Deposit');
- root.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.go===(wallet?'Wallet':key)?'page':'false'));
+ syncDock(wallet?'Wallet':key);
  window.scrollTo({top:0,behavior:'instant'});
  if(key==='Search')$('#catalogueQuery').focus();
 }
@@ -174,6 +174,100 @@ function account(deposit){
  };
  if(session){login.hidden=true;logout.hidden=false;load()}else prepare();
 }
+const syncDock=(()=>{
+// ARC-inspired dock for the NUVORA prototype. The visible reference snippets
+// supply the SVG path idea, core width, spring constants and tail stiffness rule.
+const dock=root.querySelector('nav'), tabs=['Home','Search','Orders','Wallet','Support'], colors=['#6ee7ff','#a2baff','#ce9eff','#ff96ca','#ffda89']
+dock.classList.add('arc-nav')
+const $=id=>dock.querySelector('#'+id), svg=i=>icon(tabs[i]), show=i=>visit(tabs[i])
+dock.innerHTML=`<svg class="light" aria-hidden="true">
+<defs><linearGradient id="lit" gradientUnits="userSpaceOnUse">
+<stop stop-color="var(--tone)" stop-opacity="0"/><stop offset=".5" stop-color="var(--tone)" stop-opacity=".72"/><stop offset="1" stop-color="var(--tone)" stop-opacity="0"/>
+</linearGradient></defs>
+<path class="rim__lit" id="rim"/>
+<path class="aura" id="glow"/><path class="haze" id="soft"/>
+<path class="light__core" id="lCore"/><path class="shine" id="edge"/>
+<path class="echo" id="mirror"/></svg>
+<div role="tablist" aria-label="NUVORA">`+tabs.map((x,i)=>`<button type="button" role="tab" id="tab${i}"  style="--acc:${colors[i]}">${svg(i)}${x}</button>`).join('')+'</div>'
+const bar=dock.querySelector('[role=tablist]'), buttons=[...bar.children]
+let ax=0,bx=0,av=0,bv=0,to=0,active=0,trip=1,raf=0,last=0,held=null
+const reduced=matchMedia('(prefers-reduced-motion:reduce)')
+const clamp=x=>Math.max(0,Math.min(4,x))
+function accent(v){
+ let n=Math.floor(v),j=Math.min(4,n+1)
+ return 'rgb('+[1,3,5].map(k=>Math.round(parseInt(colors[n].slice(k,k+2),16)*(1-v+n)+parseInt(colors[j].slice(k,k+2),16)*(v-n))).join(',')+')'
+}
+let offset,unit,y,r,height
+function measure(){
+ unit=bar.getBoundingClientRect().width/5;offset=bar.getBoundingClientRect().left-dock.getBoundingClientRect().left+unit/2
+ const icon=buttons[0].querySelector('svg').getBoundingClientRect()
+ y=icon.top+icon.height/2-dock.getBoundingClientRect().top
+ height=dock.offsetHeight;r=Math.min(unit*.296,height>80?24:20);draw()
+}
+function draw(){
+ const l=offset+Math.min(ax,bx)*unit, u=offset+Math.max(ax,bx)*unit, mid=(l+u)/2
+ const d=Math.abs(u-l)<.08?`M${mid-r} ${y}a${r} ${r} 0 1 0 ${2*r} 0a${r} ${r} 0 1 0 ${-2*r} 0Z`:
+ `M${l} ${y-r} H${u} a${r} ${r} 0 0 1 0 ${2*r}H${l}a${r} ${r} 0 0 1 0 ${-2*r}Z`
+ const tone=accent(clamp(ax))
+ dock.style.setProperty('--tone',tone);dock.style.setProperty('--pos',mid+'px')
+ dock.style.setProperty('--speed',Math.min(1,Math.abs(av)/14))
+ for(const id of ['glow','soft','lCore','edge','mirror'])$(id).setAttribute('d',d)
+ $('mirror').setAttribute('transform',`translate(0 ${height+13+(y+r)*.52}) scale(1 -.52)`)
+ $('lit').setAttribute('x1',l-57);$('lit').setAttribute('x2',u+57)
+ $('rim').setAttribute('d',`M0 0.8H${dock.clientWidth} M0 ${height-1}H${dock.clientWidth}`)
+ buttons.forEach((b,i)=>{
+  const weight=Math.max(0,1-Math.abs(ax-i))
+  b.style.color='color-mix(in srgb,var(--acc) '+weight*100+'%,#aaa9ba)'
+  b.firstElementChild.style.filter='drop-shadow(0 0 '+weight*6+'px '+(weight>.2?'var(--acc)':'transparent')+')'
+ })
+}
+function advanceSpring(dt){
+ const steps=Math.max(1,Math.ceil(dt*160)),h=dt/steps
+ for(let i=0;i<steps;i++){
+  const left=Math.min(1,Math.abs(ax-to)/trip)
+  const home=1-left, KB=62+155*home, CB=2*Math.sqrt(KB)*.91
+  av+=(-235*(ax-to)-22*av)*h
+  bv+=(-KB*(bx-to)-CB*bv)*h
+  ax+=av*h;bx+=bv*h
+ }
+ if(Math.max(Math.abs(ax-to),Math.abs(bx-to),Math.abs(av)*.05,Math.abs(bv)*.05)<.001){ax=bx=to;av=bv=0}
+ draw()
+}
+function frame(t){
+ advanceSpring(Math.min(.055,Math.max(0,(t-last)/1000)));last=t
+ raf=(ax!==to||bx!==to)?requestAnimationFrame(frame):0
+}
+function aim(v){
+ to=clamp(v);trip=Math.max(.1,Math.abs(ax-to),Math.abs(bx-to))
+ if(reduced.matches){ax=bx=to;av=bv=0;draw();return}
+ if(!raf){last=performance.now();raf=requestAnimationFrame(frame)}
+}
+function selectTab(i){
+ active=i;buttons.forEach((b,j)=>{b.setAttribute('aria-selected',i===j);b.tabIndex=i===j?0:-1})
+}
+const at=e=>clamp((e.clientX-bar.getBoundingClientRect().left)/unit-.5)
+bar.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return
+ held=e.pointerId;bar.setPointerCapture(held);aim(Math.round(at(e)))
+}
+bar.onpointermove=e=>{if(e.pointerId===held)aim(at(e))}
+bar.onpointerup=e=>{
+ if(e.pointerId!==held)return
+ held=null;const k=Math.round(at(e));if(k===active)aim(k);else show(k)
+}
+bar.onpointercancel=bar.onlostpointercapture=e=>{if(held===e.pointerId){held=null;aim(active)}}
+buttons.forEach((b,i)=>{
+ b.onclick=e=>{if(e.detail===0)show(i)}
+ b.onkeydown=e=>{
+ const k={ArrowLeft:(i+4)%5,ArrowRight:(i+1)%5,Home:0,End:4}[e.key]
+ if(k!==undefined){e.preventDefault();buttons[k].focus();show(k)}
+ }
+})
+new ResizeObserver(measure).observe(bar)
+measure()
+
+ return key=>selectTab(Math.max(0,tabs.indexOf(key)))
+})();
 navigate();
 async function refresh(){try{if(!api)return;const j=await (await fetch(api+'?action=nv_theme',{cache:'no-store'})).json();if(j.ok&&j.theme){theme=j.theme;render(root,theme)}}catch{}}
 setInterval(()=>{if(!document.hidden)render(root,theme)},60000);

@@ -181,11 +181,10 @@
   const webApi=api.split('?')[0];
   async function webRequest(body){const r=await fetch(webApi,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(body),redirect:'follow',...(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(90000)}:{})});const j=await r.json();if(!j.ok)throw Error(j.error||'Request failed');return j;}
   const node=(tag,txt)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;return n;};
-  function tracking(panel){const form=node('form');form.className='web-checkout';form.append(node('h3','Track website order'));const key=node('input');key.placeholder='64-character private tracking key';key.required=true;key.pattern='[a-f0-9]{64}';key.autocomplete='off';const submit=node('button','Check status');const result=node('p');form.append(key,submit,result);try{key.value=localStorage.getItem('nuvora-last-order-key')||'';}catch{}form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{const j=await webRequest({action:'web_status',token:key.value.trim()});result.textContent=j.order_id+' · '+j.status+' · '+j.total.toLocaleString()+' Ks';}catch(err){result.textContent=err.message;}finally{submit.disabled=false;}};panel.append(form);}
   async function checkout(entries,review,onSuccess){review.replaceChildren(node('h3','NUVORA Checkout'));review.hidden=false;const latestPromise=loadCatalogue(true).catch(()=>({live:false,rows:[]}));const config=await fetch(webApi+'?action=web_config',{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.json()).catch(()=>null);if(!config?.enabled){review.append(node('p','Web checkout is not open. Do not transfer money.'));return;}const latest=await latestPromise;if(!latest.live||!entries.length){review.append(node('p','Live catalogue unavailable. Do not transfer money.'));return;}const selected=entries.map(e=>({p:latest.rows.find(p=>p.product_id===e.p.product_id),ids:e.ids,old:e.p}));if(selected.some(e=>!e.p||e.p.price!==e.old.price||!Number.isSafeInteger(e.p.price)||e.p.price<=0)){review.append(node('p','Price or availability changed. Reopen catalogue and select again.'));return;}if(selected.length>10){review.append(node('p','Maximum 10 line items per order.'));return;}
   const form=node('form');form.className='web-checkout';review.append(form);const fields=[];let total=0;const totalLine=node('h3');function refresh(){total=fields.reduce((a,f)=>a+f.p.price*Number(f.qty.value),0);totalLine.textContent='Total: '+total.toLocaleString()+' Ks';}function field(label,attrs={},parent=form){const l=node('label',label),n=node('input');Object.assign(n,attrs);l.append(n);parent.append(l);return n;}for(const e of selected){const box=node('fieldset');box.append(node('legend',e.p.product_name+' · '+e.p.price.toLocaleString()+' Ks'));const qty=field('Quantity',{type:'number',min:'1',max:'10',value:'1',required:true},box);qty.oninput=refresh;const fashion=e.p.product_id.startsWith('fashion-');if(fashion)box.append(node('p','Fixed size — confirm fit with admin'));const game=e.ids[0]?.split(': ').slice(1).join(': ')||'',server=e.ids[1]?.split(': ').slice(1).join(': ')||'';const section=productSection(e.p);const needsGame=!fashion&&!isPremium(e.p);const gameField=needsGame?field(section==='PUBG Mobile'?'Player ID':'Game ID',{value:game,required:true,inputMode:'numeric',pattern:'[0-9]+',maxLength:32},box):null;const serverField=needsGame&&section!=='PUBG Mobile'?field('Server / Zone ID',{value:server,required:true,inputMode:'numeric',pattern:'[0-9]+',maxLength:32},box):null;fields.push({p:e.p,qty,gameField,serverField,fashion});form.append(box);}form.append(totalLine);refresh();let contact,name,address,discordContact;if(fields.some(f=>f.fashion)){contact=field('Telegram username or phone',{required:true,maxLength:100});name=field('Fashion recipient name',{required:true,maxLength:100});address=field('Fashion delivery address',{required:true,maxLength:500});form.append(node('p','Delivery fee and stock must be confirmed with admin; listed total excludes delivery.'));}
   if(fields.some(f=>isPremium(f.p))){discordContact=field('Premium delivery contact — Telegram or Discord username',{required:true,maxLength:100,placeholder:'Telegram: @username or Discord: username',pattern:'(?:Telegram|Discord):\\s*[@a-zA-Z0-9_.]{2,64}',title:'Enter Telegram: @username or Discord: username'});form.append(node('p','Admin will contact you on this account for premium delivery. Do not share passwords or login codes.'));}
-  form.append(node('h3','Payment'),node('p','KBZPay · WavePay · UAB Pay · AYA Pay · CB Pay'),node('p','Payment number: 09799588922'));const copy=node('button','Copy payment number');copy.type='button';copy.onclick=()=>navigator.clipboard.writeText('09799588922').then(()=>copy.textContent='Copied').catch(()=>copy.textContent='09799588922');form.append(copy,node('p','Verify recipient in wallet before transfer. Admin manually verifies the receipt.'));const receipt=field('Payment screenshot (JPG / PNG, max 2 MB)',{type:'file',accept:'image/jpeg,image/png',required:true});const suffix=field('Transaction ID last 4 or 5 digits',{required:true,inputMode:'numeric',pattern:'[0-9]{4,5}',minLength:4,maxLength:5});const amount=field('Transferred amount (Ks)',{type:'number',min:'1',step:'1',required:true});const submit=node('button','Submit order'),message=node('p');submit.type='submit';form.append(submit,message);let token=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');let sent=false;form.onsubmit=async ev=>{ev.preventDefault();if(sent)return;if(Number(amount.value)!==total){message.textContent='Amount must match total.';return;}const f=receipt.files[0];if(!f||f.size>2097152||!['image/jpeg','image/png'].includes(f.type)){message.textContent='Choose JPG or PNG under 2 MB.';return;}submit.disabled=true;const controls=[...form.querySelectorAll('input')];controls.forEach(x=>x.disabled=true);try{try{localStorage.setItem('nuvora-last-order-key',token);}catch{}message.textContent='Submitting your order securely…';const encoded=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f);});const j=await webRequest({action:'web_submit',token,items:fields.map(f=>({id:f.p.remote_id||f.p.product_id,price:f.p.price,qty:Number(f.qty.value),game_id:f.gameField?.value||'',server_id:f.serverField?.value||''})),contact:contact?.value||'',discord_contact:discordContact?.value||'',name:name?.value,address:address?.value,suffix:suffix.value,amount:Number(amount.value),mime:f.type,receipt:encoded});sent=true;message.textContent='Order '+j.order_id+' · '+j.status+' · Awaiting verification.';onSuccess?.();tracking(review);}catch(err){message.textContent='Submission not confirmed: '+err.message+'. Check active order before trying again.';submit.disabled=false;controls.forEach(x=>x.disabled=false);}};review.scrollIntoView({block:'nearest'});
+  form.append(node('h3','Payment'),node('p','KBZPay · WavePay · UAB Pay · AYA Pay · CB Pay'),node('p','Payment number: 09799588922'));const copy=node('button','Copy payment number');copy.type='button';copy.onclick=()=>navigator.clipboard.writeText('09799588922').then(()=>copy.textContent='Copied').catch(()=>copy.textContent='09799588922');form.append(copy,node('p','Verify recipient in wallet before transfer. Admin manually verifies the receipt.'));const receipt=field('Payment screenshot (JPG / PNG, max 2 MB)',{type:'file',accept:'image/jpeg,image/png',required:true});const suffix=field('Transaction ID last 4 or 5 digits',{required:true,inputMode:'numeric',pattern:'[0-9]{4,5}',minLength:4,maxLength:5});const amount=field('Transferred amount (Ks)',{type:'number',min:'1',step:'1',required:true});const submit=node('button','Submit order'),message=node('p');submit.type='submit';form.append(submit,message);let token=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');let sent=false;form.onsubmit=async ev=>{ev.preventDefault();if(sent)return;if(Number(amount.value)!==total){message.textContent='Amount must match total.';return;}const f=receipt.files[0];if(!f||f.size>2097152||!['image/jpeg','image/png'].includes(f.type)){message.textContent='Choose JPG or PNG under 2 MB.';return;}submit.disabled=true;const controls=[...form.querySelectorAll('input')];controls.forEach(x=>x.disabled=true);try{try{localStorage.setItem('nuvora-last-order-key',token);}catch{}message.textContent='Submitting your order securely…';const encoded=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f);});const j=await webRequest({action:'web_submit',token,items:fields.map(f=>({id:f.p.remote_id||f.p.product_id,price:f.p.price,qty:Number(f.qty.value),game_id:f.gameField?.value||'',server_id:f.serverField?.value||''})),contact:contact?.value||'',discord_contact:discordContact?.value||'',name:name?.value,address:address?.value,suffix:suffix.value,amount:Number(amount.value),mime:f.type,receipt:encoded});sent=true;message.textContent='Order '+j.order_id+' · '+j.status+' · Awaiting verification.';onSuccess?.();if(document.querySelector('#nv-store'))window.dispatchEvent(new Event('nv-help'));else tracking(review);}catch(err){message.textContent='Submission not confirmed: '+err.message+'. Check active order before trying again.';submit.disabled=false;controls.forEach(x=>x.disabled=false);}};review.scrollIntoView({block:'nearest'});
   }
 
   // Stage 4C search: catalogue-only, no changes to payment or order API.
@@ -310,12 +309,62 @@
     refresh().catch(e=>{list.replaceChildren(node('p',e.message));});
     chatRefreshTimer=window.setInterval(()=>{if(!document.hidden)refresh().catch(()=>{});},12000);
   }
+  // Web orders start after upload. Only server responses can change the active step.
   function tracking(parent){
-    const form=node('form');form.className='web-checkout';form.append(node('h3','Track website order'));
-    const result=node('div');form.append(result);parent.append(form);
-    const check=async()=>{const token=localStorage.getItem('nuvora-last-order-key');if(!token){result.textContent='No active order on this device.';return;}try{const j=await webRequest({action:'web_status',token});result.replaceChildren(node('h4','NUVORA / TRANSACTION'),node('h3',j.status==='delivered'?'Your order is ready! ✨':j.status==='approved'?'Payment successful ✨':j.status==='rejected'?'Payment rejected':'Awaiting verification'),node('h3',Number(j.total).toLocaleString()+' Ks'),node('p','Order reference: '+j.order_id));(j.items||[]).forEach(i=>result.append(node('p',i.name+' × '+i.qty)));if(j.gift_link){const a=node('a','Redeem Now');a.href=j.gift_link;a.target='_blank';a.rel='noopener noreferrer';result.append(a);toolButton(result,'Copy Gift Link',()=>navigator.clipboard.writeText(j.gift_link));}if(['delivered','rejected'].includes(j.status)){toolButton(result,'Shop Again',()=>{localStorage.removeItem('nuvora-last-order-key');if(trackingRefreshTimer)clearInterval(trackingRefreshTimer);showCategories();});if(trackingRefreshTimer)clearInterval(trackingRefreshTimer);}}catch(e){result.textContent=e.message;}};check();if(trackingRefreshTimer)clearInterval(trackingRefreshTimer);trackingRefreshTimer=setInterval(()=>{if(!document.hidden)check();},15000);
+    const box=node('section');box.className='arc-track';parent.append(box);
+    const title=node('h3','Checking order…'),hint=node('p'),row=node('div'),side=node('div'),detail=node('div'),note=node('p');
+    row.className='arc-order';side.className='arc-side';detail.className='arc-detail';detail.hidden=true;
+    row.append(side,detail);box.append(title,hint,row,note);
+    let chosen=-1,latest=null,busy=false,last='',key='';
+    const labels=['Payment','Confirm','Preparing','Ready'];
+    function button(p,t,fn){const b=node('button',t);b.type='button';b.onclick=fn;p.append(b);return b}
+    function render(){
+      const j=latest,fail=j.status==='rejected',step=fail?1:({pending:1,approved:2,delivered:3})[j.status];
+      title.textContent='Order #'+j.order_id;
+      hint.textContent=fail?'Payment rejected · Contact support':step===3?'Order ready · Tap Ready for details':'Tap a step for details';
+      side.replaceChildren();detail.replaceChildren();detail.hidden=chosen<0;
+      labels.forEach((name,k)=>{
+        const done=k<step||step===3;
+        const b=button(side,'',()=>{chosen=chosen===k?-1:k;render();side.children[k].focus({preventScroll:true})});
+        b.className=done?'finished':k===step?fail?'denied':'running':'';
+        b.setAttribute('aria-expanded',String(k===chosen));
+        if(k===step)b.setAttribute('aria-current','step');
+        b.append(node('span',done?'✓':fail&&k===step?'×':String(k+1)),node('b',name));
+      });
+      if(chosen<0)return;
+      const i=chosen, done=i<step||step===3;
+      button(detail,'×',()=>{chosen=-1;render();side.children[i].focus()}).setAttribute('aria-label','Close details');
+      detail.append(node('small','STEP 0'+(i+1)),node('h4',done?['Receipt received','Payment verified','Prepared','Order ready'][i]:fail?'Payment rejected':i>step?'Waiting':step===1?'Verifying payment':'Preparing your order'),node('p',Number(j.total).toLocaleString('en-US')+' Ks'));
+      if(i===3&&step===3&&j.gift_link){
+        try{
+          const url=new URL(j.gift_link);if(url.protocol!=='https:'||url.username||url.password)throw Error();
+          const a=node('a','Open gift link ↗');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';detail.append(a);
+          const c=button(detail,'Copy link',async()=>{try{await navigator.clipboard.writeText(url.href);c.textContent='Copied'}catch{c.textContent='Long press the link to copy'}});
+        }catch{detail.append(node('p','Please contact support for delivery.'))}
+      }
+    }
+    async function check(){
+      if(busy||!box.isConnected)return;
+      busy=true;
+      try{
+        const token=localStorage.getItem('nuvora-last-order-key');
+        if(key!==token){key=token;last='';chosen=-1;latest=null;side.replaceChildren();detail.hidden=true;detail.replaceChildren();hint.textContent='';title.textContent='Checking order…'}
+        if(!key){title.textContent='No active order on this device.';return}
+        const j=await webRequest({action:'web_status',token});
+        if(!box.isConnected||token!==localStorage.getItem('nuvora-last-order-key'))return;
+        if(!['pending','approved','delivered','rejected'].includes(j.status))throw Error('Unknown order status');
+        note.textContent='';
+        const signature=JSON.stringify([j.order_id,j.status,j.total,j.gift_link]);
+        if(signature!==last){if(latest&&latest.status!==j.status)chosen=-1;latest=j;render();last=signature}
+        if(['delivered','rejected'].includes(j.status))clearInterval(timer);
+      }catch(e){note.textContent='Unable to refresh. Check your connection and retry.'}
+      finally{busy=false}
+    }
+    button(box,'Refresh status',check);
+    if(trackingRefreshTimer)clearInterval(trackingRefreshTimer);
+    const timer=trackingRefreshTimer=setInterval(()=>{if(!box.isConnected)clearInterval(timer);else if(!document.hidden)check()},15000);
+    check();
   }
-
   async function renderAdminOrders(parent){
     const list=node('div');list.className='admin-order-list';parent.append(list);
     const refresh=async()=>{const j=await webRequest({action:'final_admin_orders',session:adminSession});list.replaceChildren();if(!j.orders.length){list.append(node('p','No website orders yet.'));return;}
@@ -351,9 +400,15 @@
     await refresh();
   }
   toolButton(tools,'My Balance',()=>window.dispatchEvent(new Event('nv-wallet')));
-  toolButton(tools,'Track order / Chat',()=>{const p=toolPanel('Order tracking and support');tracking(p);messages(p);});
-  toolButton(tools,'Admin',()=>{const p=toolPanel('Admin dashboard');p.append(node('p','Sign in with a private Telegram admin code or a configured strong admin password.'));const code=toolField(p,'Telegram admin code','','password'),pass=toolField(p,'Admin password','','password');const dashboard=node('section');dashboard.hidden=true;runTool(p,'Sign in',async status=>{if(pass.value){const j=await webRequest({action:'final_password',password:pass.value});adminSession=j.token;}else adminSession=code.value.trim();code.value='';pass.value='';await webRequest({action:'final_admin_orders',session:adminSession});status.textContent='Signed in';dashboard.hidden=false;});p.append(dashboard);
+  toolButton(tools,'Track order / Chat',()=>{const p=toolPanel('Order tracking and support');tracking(p);const chat=node('details');chat.className='arc-chat';chat.append(node('summary','Order support'));p.append(chat);messages(chat);});
+  toolButton(tools,'Admin',()=>{const p=toolPanel('Admin dashboard');p.append(node('p','Sign in with a private Telegram admin code or a configured strong admin password.'));const code=toolField(p,'Telegram admin code','','password'),pass=toolField(p,'Admin password','','password');const dashboard=node('section');dashboard.hidden=true;runTool(p,'Sign in',async status=>{if(pass.value){const j=await webRequest({action:'final_password',password:pass.value});adminSession=j.token;}else adminSession=code.value.trim();code.value='';pass.value='';await webRequest({action:'nv_admin_deposits',session:adminSession});content.replaceChildren();status.textContent='Signed in';dashboard.hidden=false;});p.append(dashboard);
     const nav=node('div');nav.className='admin-dashboard-nav';dashboard.append(nav);const content=node('section');content.className='admin-dashboard-content';dashboard.append(content);
+    toolButton(nav,'Deposits',()=>{
+      if(chatRefreshTimer)clearInterval(chatRefreshTimer);
+      if(trackingRefreshTimer)clearInterval(trackingRefreshTimer);
+      const host=node('section');content.replaceChildren(host);
+      window.nvDepositInbox(host,(action,extra)=>webRequest({action,session:adminSession,...extra}));
+    });
     toolButton(nav,'Website orders',async()=>{if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}content.replaceChildren(node('h3','Website orders'));await renderAdminOrders(content);});
     toolButton(nav,'Fashion manager',async()=>{if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}content.replaceChildren(node('h3','Fashion product management'));await renderFashionManager(content);});
     toolButton(nav,'Customer chats',()=>{content.replaceChildren(node('h3','Customer support'));messages(content,true);});
