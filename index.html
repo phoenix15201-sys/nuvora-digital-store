@@ -8,7 +8,7 @@
   <title>NUVORA — Digital Store</title>
   <link rel="icon" type="image/png" href="assets/nuvora-logo.png">
   <link rel="apple-touch-icon" href="assets/nuvora-logo.png">
-  <link rel="preload" href="assets/loading-vortex.gif" as="image">
+
   <link rel="stylesheet" href="styles.css?v=fintech-review2">
   <style>
     /* Compact product artwork; preserve aspect ratio and animation. */
@@ -21,11 +21,12 @@
     .mlbb-menu-cover { max-width: 120px !important; max-height: 100px !important; object-fit: contain !important; }
     @media(max-width:600px) { .stage3-products .product-rail .item-art, .stage3-products .product-rail .item-art img { max-height: 160px !important; } .stage3-products .product-grid .item-art, .stage3-products .product-grid .item-art img { max-height: 72px !important; } }
   </style>
+<link rel="stylesheet" href="season.css?v=nv42">
 </head>
 <body>
   <!-- Intro: animated vortex only; logo reserved for small icons. -->
-  <section class="intro" id="intro" aria-label="Loading NUVORA">
-    <div class="intro-scene"><img class="intro-ring-gif" src="assets/loading-vortex.gif" alt=""></div>
+  <section hidden class="intro" id="intro" aria-label="Loading NUVORA">
+    <div class="intro-scene"><img class="intro-ring-gif" data-src="assets/loading-vortex.gif" alt=""></div>
   </section>
 
   <main class="site-shell" id="home" aria-hidden="true">
@@ -122,8 +123,9 @@
       <span class="footer-mark">NUVORA ✦</span>
     </footer>
   </main>
-  <script src="app.js?v=discord-buy-fix1" defer></script>
-<link rel="stylesheet" href="season.css">
-<script defer src="season.js"></script>
+  <script defer src="admin-config.js"></script>
+  <script defer src="app.js?v=nv42"></script>
+
+<script defer src="season.js?v=nv42"></script>
 </body>
 </html>

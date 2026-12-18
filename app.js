@@ -47,7 +47,7 @@
     }
   };
 
-  const api = 'https://script.google.com/macros/s/AKfycbyENgrjMuV1tMIsVpLCgcvxqdzjUlYQJb4l80cK1t7kNtINpJ-Th4F_tinh1RX182Qfxg/exec?action=products';
+  const api = window.NUVORA_API ? window.NUVORA_API+'?action=products' : 'https://script.google.com/macros/s/AKfycbyENgrjMuV1tMIsVpLCgcvxqdzjUlYQJb4l80cK1t7kNtINpJ-Th4F_tinh1RX182Qfxg/exec?action=products';
   const panel = document.createElement('section'); panel.className='stage3-products'; panel.hidden=true;
   document.body.append(panel); panel.setAttribute('aria-label','Shopping space');
   let generation=0; const cart=[];
@@ -141,6 +141,8 @@
     generation++;
     addMessage('user', item, '');
     if(item==='Mobile Legends') { showOptions(['Normal Diamond','Double Diamond','Myanmar Server','Gaming Bundles'], 'Mobile Legends'); return; }
+    if(item==='Payment Help'){window.dispatchEvent(new Event('nv-pay'));return;}
+    if(item==='Contact Support'){window.dispatchEvent(new Event('nv-help'));return;}
     if(item==='Order Help'){generation++;panel.hidden=false;document.body.classList.add('shopping-open');panel.replaceChildren();const back=node('button','← Main Space');back.className='space-back';back.onclick=showCategories;panel.append(back);tracking(panel);return;}
     renderProducts(item);
   }
@@ -250,7 +252,7 @@
 
   async function renderProducts(item, targetId=null, legacyDiscord=false) {
     if(item==='Discord'&&!targetId&&!legacyDiscord)return renderDiscordCatalog();
-    const token=++generation; panel.hidden=false; panel.classList.remove('fashion-space'); document.body.classList.add('shopping-open'); panel.textContent='Loading catalogue…';
+    const token=++generation; panel.hidden=false; panel.classList.remove('fashion-space'); document.body.classList.add('shopping-open'); panel.textContent='Loading catalogue…';const cancel=node('button','← Back');cancel.className='space-back';cancel.onclick=()=>{generation++;panel.hidden=true;document.body.classList.remove('shopping-open')};panel.prepend(cancel);
     let rows, live;
     try { ({rows,live}=await browseCatalogue()); }
     catch { if(token===generation){panel.replaceChildren(node('p','Catalogue unavailable'));const back=node('button','← Main Space');back.className='space-back';back.onclick=showCategories;panel.append(back);} return; }
@@ -281,12 +283,13 @@
     }
   });
 
+  window.addEventListener('nv-close',()=>{showCategories();if(chatRefreshTimer)clearInterval(chatRefreshTimer);if(trackingRefreshTimer)clearInterval(trackingRefreshTimer);out.hidden=true;out.replaceChildren();});
   const composer=document.querySelector('.chat-input');composer.replaceChildren();const input=document.createElement('input');input.placeholder='Type a message…';input.setAttribute('aria-label','Chat message');const send=document.createElement('button');send.className='send-icon';send.textContent='➤';send.type='button';composer.append(input,send);
   async function sendChat(){const q=input.value.trim();if(!q)return;input.value='';addMessage('user','',q);const lower=q.toLowerCase();const category=categoryButtons.find(b=>b.dataset.choice.toLowerCase()===lower);if(category){selectCategory(category);return;}if(currentItems.some(x=>x.toLowerCase()===lower)){selectSubcategory(currentItems.find(x=>x.toLowerCase()===lower));return;}try{const {rows,live}=await loadCatalogue();const matches=rows.filter(p=>p.product_name.toLowerCase().includes(lower)||p.category.toLowerCase().includes(lower)).slice(0,6);addMessage('bot','Catalogue assistant',matches.length?matches.map(p=>p.product_name+' — '+(p.price==null?'Ask for price':p.price.toLocaleString()+' Ks')).join(' | ')+(live?' (live prices)':' (saved preview prices)'): 'Choose Top-up Games, Premium Item, Special Bundle, Fashion Store or Support. You can also type a product name.');}catch{addMessage('bot','Catalogue assistant','Catalogue unavailable. Please try again.');}}send.onclick=sendChat;input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();sendChat();}});
   // Integrated account, support and admin tools. Secrets are never embedded in this file.
   const tools=node('section');tools.className='final-tools';const out=node('section');out.className='web-checkout';out.hidden=true;
   document.getElementById('menu').append(tools,out);
-  let customerSession='',adminSession='',chatRefreshTimer=null,trackingRefreshTimer=null;
+  let adminSession='',chatRefreshTimer=null,trackingRefreshTimer=null;
   const toolButton=(parent,text,fn)=>{const b=node('button',text);b.type='button';b.className='space-back';b.onclick=fn;parent.append(b);return b;};
   function toolField(parent,label,placeholder='',type='text'){const l=node('label',label),f=node('input');f.placeholder=placeholder;f.type=type;f.autocomplete='off';l.append(f);parent.append(l);return f;}
   function toolPanel(title){if(chatRefreshTimer){clearInterval(chatRefreshTimer);chatRefreshTimer=null;}if(trackingRefreshTimer){clearInterval(trackingRefreshTimer);trackingRefreshTimer=null;}out.hidden=false;out.replaceChildren(node('h3',title));return out;}
@@ -347,7 +350,7 @@
     const add=node('form');add.className='fashion-admin-card';add.append(node('h4','Add fashion item'));const addName=toolField(add,'Product name','New fashion item'),addPrice=toolField(add,'Price (Ks)','35000');addPrice.type='number';addPrice.min='1';addPrice.step='1';const preview=node('img');preview.hidden=true;add.append(preview);const addImage=fashionUploadField(add,preview);const addButton=node('button','Add product');addButton.type='submit';add.append(addButton);add.onsubmit=async e=>{e.preventDefault();addButton.disabled=true;try{await webRequest({action:'final_fashion_add',session:adminSession,name:addName.value,price:Number(addPrice.value),...await fashionUploadData(addImage)});await invalidateCatalogue();add.reset();preview.hidden=true;alert('Product saved. Image publishing may take a few minutes.');await refresh();}catch(err){alert(err.message);}finally{addButton.disabled=false;}};parent.append(add);
     await refresh();
   }
-  toolButton(tools,'My Balance',()=>{const p=toolPanel('Shared Telegram wallet');p.append(node('p','Generate a private 30-minute login code in your Telegram bot using /weblogin. Existing Telegram balance remains the source of truth. Deposits and wallet purchases are still handled in Telegram in this build.'));const code=toolField(p,'Login code','','password');runTool(p,'Check balance',async status=>{if(code.value.trim())customerSession=code.value.trim();const j=await webRequest({action:'final_balance',session:customerSession});code.value='';status.textContent=Number(j.balance).toLocaleString()+' Ks';});runTool(p,'Log out',async status=>{if(customerSession)await webRequest({action:'final_logout',session:customerSession});customerSession='';code.value='';status.textContent='Logged out';});});
+  toolButton(tools,'My Balance',()=>window.dispatchEvent(new Event('nv-wallet')));
   toolButton(tools,'Track order / Chat',()=>{const p=toolPanel('Order tracking and support');tracking(p);messages(p);});
   toolButton(tools,'Admin',()=>{const p=toolPanel('Admin dashboard');p.append(node('p','Sign in with a private Telegram admin code or a configured strong admin password.'));const code=toolField(p,'Telegram admin code','','password'),pass=toolField(p,'Admin password','','password');const dashboard=node('section');dashboard.hidden=true;runTool(p,'Sign in',async status=>{if(pass.value){const j=await webRequest({action:'final_password',password:pass.value});adminSession=j.token;}else adminSession=code.value.trim();code.value='';pass.value='';await webRequest({action:'final_admin_orders',session:adminSession});status.textContent='Signed in';dashboard.hidden=false;});p.append(dashboard);
     const nav=node('div');nav.className='admin-dashboard-nav';dashboard.append(nav);const content=node('section');content.className='admin-dashboard-content';dashboard.append(content);
