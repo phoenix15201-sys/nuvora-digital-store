@@ -5,6 +5,21 @@ window.nvDeliver = function(host,id,details,send,refresh){
   box.style.cssText='display:grid;gap:12px;padding:14px;background:#29183efe;border:1px solid #c3a0ff66;border-radius:16px;color:white';
   box.append(el('b','Deliver to order #'+id));
   if(!details.delivery_v2){box.append(el('p','Update and redeploy Code.gs before sending.'));host.append(box);return}
+  const premium=details.premium_delivery ?? (details.items||[]).some(i=>i.premium===true);
+  if(!premium){
+    submit.textContent='Mark Delivered';
+    submit.style.cssText='padding:12px;background:#7746bb;color:white;border-radius:12px';
+    submit.type='button';
+    submit.onclick=async()=>{
+      if(submit.disabled||!confirm('Order #'+id+' · Already fulfilled?'))return;
+      submit.disabled=true;
+      try{await send({delivery_type:'direct'});}
+      catch(e){msg.textContent=e.message;submit.disabled=false;return}
+      box.replaceChildren(el('p','Ready · Order fulfilled'));
+      try{await refresh()}catch{box.append(el('p','Refresh the list.'))}
+    };
+    box.append(submit,msg);host.append(box);return;
+  }
   mode.setAttribute('aria-label','Delivery method');
   for(const [v,t] of [['link','Gift link'],['code','Redeem code'],['direct','Already fulfilled · no link or code']]){
     if(v==='direct'&&(details.items||[]).some(i=>/with link/i.test(i.name)))continue;
