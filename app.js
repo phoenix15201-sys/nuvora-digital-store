@@ -1,3 +1,29 @@
+// Reserve artwork slots before remote images arrive. Keep the existing image retry handler.
+(()=>{
+ let seq=0;
+ const selector='input,select,textarea,img';
+ function enhance(el){
+  if(el.tagName==='IMG'){
+   if(el.loading!=='lazy'||el.hasAttribute('width')||el.hasAttribute('height'))return;
+   el.width=el.closest('.catalogue-result')?56:el.classList.contains('mlbb-menu-cover')?100:el.closest('.product-grid')?96:220;el.height=el.width;el.classList.add('nv-art-slot');
+   const ready=()=>{el.classList.remove('nv-pending','nv-missing')};
+   const missing=()=>{el.classList.remove('nv-pending');el.classList.add('nv-missing');if(!el.alt)el.alt='Image unavailable'};
+   el.addEventListener('load',ready);el.addEventListener('error',missing);
+   if(el.complete){if(!el.naturalWidth)missing()}else el.classList.add('nv-pending');
+   return;
+  }
+  const hint=el.name||el.id||el.getAttribute('aria-label')||el.placeholder||el.closest('label')?.firstChild?.textContent||el.type||'field';
+  const key=hint.toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,45);
+  if(!el.id){let id;do{id='nv-'+key+'-'+(++seq)}while(document.getElementById(id));el.id=id}
+  if(!el.name && !['radio','checkbox'].includes(el.type))el.name=el.id;
+  if(!el.labels?.length&&!el.hasAttribute('aria-label')&&!el.hasAttribute('aria-labelledby'))el.setAttribute('aria-label',hint);
+ }
+ const seen=new WeakSet();
+ function apply(el){if(!seen.has(el)){seen.add(el);enhance(el)}}
+ function scan(el){if(el.nodeType!==1)return;if(el.matches(selector))apply(el);el.querySelectorAll(selector).forEach(apply)}
+ scan(document.body);
+ new MutationObserver(list=>list.forEach(m=>m.addedNodes.forEach(scan))).observe(document.body,{childList:true,subtree:true});
+})();
 (() => {
   const intro = document.getElementById('intro');
   const home = document.getElementById('home');
@@ -201,7 +227,7 @@
     form.append(node('p','Your link or redeem code will appear in Orders → Ready on this browser. Keep this browser’s site data until delivery.'));
   }
   form.append(node('h3','Payment'),node('p','KBZPay · WavePay · UAB Pay · AYA Pay · CB Pay'),node('p','Payment number: 09799588922'));const copy=node('button','Copy payment number');copy.type='button';copy.onclick=()=>navigator.clipboard.writeText('09799588922').then(()=>copy.textContent='Copied').catch(()=>copy.textContent='09799588922');form.append(copy,node('p','Verify recipient in wallet before transfer. Admin manually verifies the receipt.'));const receipt=field('Payment screenshot (JPG / PNG, max 2 MB)',{type:'file',accept:'image/jpeg,image/png',required:true});const suffix=field('Transaction ID last 4 or 5 digits',{required:true,inputMode:'numeric',pattern:'[0-9]{4,5}',minLength:4,maxLength:5});const amount=field('Transferred amount (Ks)',{type:'number',min:'1',step:'1',required:true});const submit=node('button','Submit order'),message=node('p');submit.type='submit';form.append(submit,message);let token=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');let sent=false;form.onsubmit=async ev=>{ev.preventDefault();if(sent)return;
-    if(Number(amount.value)!==total){message.textContent='Amount must match total.';return;}const f=receipt.files[0];if(!f||f.size>2097152||!['image/jpeg','image/png'].includes(f.type)){message.textContent='Choose JPG or PNG under 2 MB.';return;}submit.disabled=true;const controls=[...form.querySelectorAll('input')];controls.forEach(x=>x.disabled=true);try{try{rememberWebOrder(token,'Check submission')}catch{throw Error('Allow browser storage to receive this order.')}message.textContent='Submitting your order securely…';const encoded=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f);});const j=await webRequest({action:'web_submit',token,items:fields.map(f=>({id:f.p.remote_id||f.p.product_id,price:f.p.price,qty:Number(f.qty.value),game_id:f.gameField?.value||'',server_id:f.serverField?.value||''})),contact:contact?.value||'',name:name?.value,address:address?.value,suffix:suffix.value,amount:Number(amount.value),mime:f.type,receipt:encoded});sent=true;rememberWebOrder(token,j.order_id);message.textContent='Order '+j.order_id+' · '+j.status+' · Awaiting verification.';onSuccess?.();if(document.querySelector('#nv-store'))window.dispatchEvent(new Event('nv-help'));else tracking(review);}catch(err){message.textContent='Submission not confirmed: '+err.message+'. Check active order before trying again.';submit.disabled=false;controls.forEach(x=>x.disabled=false);}};review.scrollIntoView({block:'nearest'});
+    if(submit.disabled||sent)return;if(Number(amount.value)!==total){message.textContent='Amount must match total.';return;}const f=receipt.files[0];if(!f||f.size>2097152||!['image/jpeg','image/png'].includes(f.type)){message.textContent='Choose JPG or PNG under 2 MB.';return;}submit.disabled=true;const controls=[...form.querySelectorAll('input')];controls.forEach(x=>x.disabled=true);try{try{rememberWebOrder(token,'Check submission')}catch{throw Error('Allow browser storage to receive this order.')}message.textContent='Submitting your order securely…';const encoded=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f);});const j=await webRequest({action:'web_submit',token,items:fields.map(f=>({id:f.p.remote_id||f.p.product_id,price:f.p.price,qty:Number(f.qty.value),game_id:f.gameField?.value||'',server_id:f.serverField?.value||''})),contact:contact?.value||'',name:name?.value,address:address?.value,suffix:suffix.value,amount:Number(amount.value),mime:f.type,receipt:encoded});sent=true;rememberWebOrder(token,j.order_id);message.textContent='Order '+j.order_id+' · '+j.status+' · Awaiting verification.';onSuccess?.();if(document.querySelector('#nv-store'))window.dispatchEvent(new Event('nv-help'));else tracking(review);}catch(err){message.textContent='Submission not confirmed: '+err.message+'. Check active order before trying again.';submit.disabled=false;controls.forEach(x=>x.disabled=false);}};review.scrollIntoView({block:'nearest'});
   }
 
   // Stage 4C search: catalogue-only, no changes to payment or order API.

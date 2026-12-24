@@ -77,8 +77,23 @@ window.addEventListener('nv-pay',()=>visit('Deposit'));
 window.addEventListener('nv-help',()=>visit('Orders'));
 async function call(action,extra={}){
  if(!api)throw Error('Store configuration unavailable.');
- const r=await fetch(api,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,session,...extra})});
- const j=await r.json();if(!j.ok)throw Error(j.error||'Unavailable. Please use Telegram.');return j
+ const write=action==='nv_deposit_submit';
+ const abort=new AbortController();
+ const timer=setTimeout(()=>abort.abort(),write?90000:20000);
+ let j;
+ try {
+  const r=await fetch(api,{signal:abort.signal,method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,session,...extra})});
+  if(!r.ok)throw Error();
+  j=await r.json();
+  if(!j||typeof j.ok!=='boolean')throw Error();
+ }catch(e){
+  const err=Error(write?'Deposit not confirmed. Check deposit history before sending again.':
+   !navigator.onLine?'You’re offline. Check your connection.':abort.signal.aborted?'Connection timed out.':'Cannot reach the store.');
+  err.uncertain=write;
+  throw err;
+ }finally{clearTimeout(timer)}
+ if(!j.ok)throw Error(j.error||'Request unavailable.');
+ return j;
 }
 let sdkPromise;
 function telegramSDK(){
@@ -108,6 +123,8 @@ function account(deposit){
   try{
    const j=await call(deposit?'nv_deposit_info':'final_balance');
    if(id!==serial)return;
+   if(!deposit && !(typeof j.balance==='number'||(typeof j.balance==='string'&&j.balance.trim())) )throw Error('Balance unavailable.');
+   if(!deposit&&!Number.isFinite(Number(j.balance)))throw Error('Balance unavailable.');
    login.hidden=true;logout.hidden=false;
    if(!deposit){status.textContent=Number(j.balance).toLocaleString()+' Ks';return}
    if(!j.payment||!Array.isArray(j.history))throw Error('Deposit unavailable. Use Telegram → DEPOSIT.');
@@ -127,7 +144,7 @@ function account(deposit){
      const saved=await call('nv_deposit_submit',{amount:Number(f.elements.amount.value),suffix:f.elements.suffix.value,receipt});
      if(id!==serial)return;
      f.reset();f.hidden=true;status.textContent=saved.id+' · '+saved.status;
-    }catch(err){msg.textContent=err.message+' Check status before retrying.';btn.disabled=false}
+    }catch(err){msg.textContent=err.message;if(err.uncertain){const check=document.createElement('button');check.type='button';check.textContent='Check deposit history';check.onclick=()=>go('Deposit');msg.after(check)}else btn.disabled=false}
    }
   }catch(err){
    if(id!==serial)return;
@@ -138,31 +155,36 @@ function account(deposit){
    }
   }
  }
+ login.after(status);
  const button=login.querySelector('button');
  let config,expires=0,attempt=0;
  async function prepare(note=''){
-  button.disabled=true;button.textContent='Connecting…';status.textContent=note;
+  config=null;button.disabled=true;button.textContent='Connecting…';
+  login.dataset.state='busy';status.textContent=note||'Requesting a secure sign-in…';
   try{
    const [c]=await Promise.all([call('nv_tg_challenge'),telegramSDK()]);
    if(id!==serial)return;
    if(!/^\d+$/.test(c.client_id)||!c.nonce)throw Error();
    config=c;expires=Date.now()+240000;
-   button.textContent='Continue with Telegram';
-  }catch{
+   login.dataset.state='ready';button.textContent='Continue with Telegram';
+   status.textContent=note||'Ready to sign in.';
+  }catch(err){
+   if(id!==serial)return;
+   login.dataset.state='failed';
    config=null;button.textContent='Retry connection';
-   status.textContent='Telegram login unavailable. Try again or open the bot.';
+   status.textContent=!navigator.onLine?'You’re offline. Reconnect and try again.':/timeout|timed out/i.test(err.message)?'Connection timed out. Try again or open the bot.':'Sign-in unavailable. Try again or open the bot.';
   }finally{button.disabled=false}
  }
  button.onclick=()=>{
-  if(!config||Date.now()>=expires){prepare('Tap Continue when ready.');return}
+  if(!config||Date.now()>=expires){prepare();return}
   const c=config,n=++attempt;config=null;
-  button.disabled=true;status.textContent='Confirm in Telegram. If no window opens, allow pop-ups.';
+  button.disabled=true;login.dataset.state='busy';button.textContent='Waiting for Telegram…';status.textContent='Confirm in Telegram. If no window opens, allow pop-ups.';
   const timeout=setTimeout(()=>{if(id===serial&&attempt===n){attempt++;prepare('Please try again. Allow pop-ups in your browser.')}},90000);
   const done=async data=>{
    if(id!==serial||n!==attempt)return;
    attempt++;clearTimeout(timeout);
    if(!data?.id_token){prepare('Sign-in cancelled or unavailable. Please try again.');return}
-   status.textContent='Verifying Telegram account…';
+   button.textContent='Verifying…';status.textContent='Verifying Telegram account…';
    try{
     const answer=await call('nv_tg_login',{nonce:c.nonce,id_token:data.id_token});
     if(!/^[a-f0-9]{64}$/.test(answer.token))throw Error();
@@ -243,7 +265,7 @@ function aim(v){
  if(!raf){last=performance.now();raf=requestAnimationFrame(frame)}
 }
 function selectTab(i){
- active=i;buttons.forEach((b,j)=>{b.setAttribute('aria-selected',i===j);b.tabIndex=i===j?0:-1})
+ active=i;aim(i);buttons.forEach((b,j)=>{b.setAttribute('aria-selected',i===j);b.tabIndex=i===j?0:-1})
 }
 const at=e=>clamp((e.clientX-bar.getBoundingClientRect().left)/unit-.5)
 bar.onpointerdown=e=>{
