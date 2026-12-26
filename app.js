@@ -226,8 +226,72 @@
   if(fields.some(f=>isPremium(f.p))){
     form.append(node('p','Your link or redeem code will appear in Orders → Ready on this browser. Keep this browser’s site data until delivery.'));
   }
-  form.append(node('h3','Payment'),node('p','KBZPay · WavePay · UAB Pay · AYA Pay · CB Pay'),node('p','Payment number: 09799588922'));const copy=node('button','Copy payment number');copy.type='button';copy.onclick=()=>navigator.clipboard.writeText('09799588922').then(()=>copy.textContent='Copied').catch(()=>copy.textContent='09799588922');form.append(copy,node('p','Verify recipient in wallet before transfer. Admin manually verifies the receipt.'));const receipt=field('Payment screenshot (JPG / PNG, max 2 MB)',{type:'file',accept:'image/jpeg,image/png',required:true});const suffix=field('Transaction ID last 4 or 5 digits',{required:true,inputMode:'numeric',pattern:'[0-9]{4,5}',minLength:4,maxLength:5});const amount=field('Transferred amount (Ks)',{type:'number',min:'1',step:'1',required:true});const submit=node('button','Submit order'),message=node('p');submit.type='submit';form.append(submit,message);let token=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');let sent=false;form.onsubmit=async ev=>{ev.preventDefault();if(sent)return;
-    if(submit.disabled||sent)return;if(Number(amount.value)!==total){message.textContent='Amount must match total.';return;}const f=receipt.files[0];if(!f||f.size>2097152||!['image/jpeg','image/png'].includes(f.type)){message.textContent='Choose JPG or PNG under 2 MB.';return;}submit.disabled=true;const controls=[...form.querySelectorAll('input')];controls.forEach(x=>x.disabled=true);try{try{rememberWebOrder(token,'Check submission')}catch{throw Error('Allow browser storage to receive this order.')}message.textContent='Submitting your order securely…';const encoded=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f);});const j=await webRequest({action:'web_submit',token,items:fields.map(f=>({id:f.p.remote_id||f.p.product_id,price:f.p.price,qty:Number(f.qty.value),game_id:f.gameField?.value||'',server_id:f.serverField?.value||''})),contact:contact?.value||'',name:name?.value,address:address?.value,suffix:suffix.value,amount:Number(amount.value),mime:f.type,receipt:encoded});sent=true;rememberWebOrder(token,j.order_id);message.textContent='Order '+j.order_id+' · '+j.status+' · Awaiting verification.';onSuccess?.();if(document.querySelector('#nv-store'))window.dispatchEvent(new Event('nv-help'));else tracking(review);}catch(err){message.textContent='Submission not confirmed: '+err.message+'. Check active order before trying again.';submit.disabled=false;controls.forEach(x=>x.disabled=false);}};review.scrollIntoView({block:'nearest'});
+  // Single-item MLBB checkout. The wallet session stays in the Wallet closure.
+  const f0=fields[0],cat=f0.p.category,sku=f0.p.product_name;
+  const isMagic=/^(?:♟️?|🎮|💎)?[ ]*(?:MCGG|Magic Chess:?[ ]*Go[ ]*Go)(?:[ ]+Diamonds?)?$/i.test(cat.trim());
+  const rkSupported=fields.length===1&&f0.gameField&&f0.serverField&&(
+    (isMagic&&/^(?:MCGG +)?([1-9][0-9]*|[1-9][0-9]{0,2}(,[0-9]{3})+)( *Diamonds?)?$/i.test(sku.trim()))||
+    (cat==='🌟 Special Bundle'&&sku==='Weekly Pass')||
+    (cat==='💎 Double Diamond'&&['50+50','150+150','250+250','500+500'].includes(sku))||
+    (['💎 Normal Diamond','💎 Philippines Diamond','🇵🇭 Philippines Diamond'].includes(cat)&&/^([1-9][0-9]*|[1-9][0-9]{0,2}(,[0-9]{3})+)( *Diamonds?)?$/i.test(sku.trim())));
+  let walletBusy=false;
+  if(rkSupported){
+   const panel=node('section'),check=node('button',isMagic?'Review MCGG · Pay with Wallet':'Check player · Pay with Wallet'),info=node('p'),pay=node('button','Confirm Wallet'),cancel=node('button','Use receipt instead');
+   [check,pay,cancel].forEach(b=>b.type='button');
+   panel.style.cssText='border:1px solid #ab89ff75;border-radius:18px;padding:16px;margin:18px 0;background:#25174a;color:white';
+   info.setAttribute('role','status');
+   panel.append(node('h3','✦ NUVORA Wallet'),info,check,pay,cancel);form.append(panel);
+   let quoted='',signature='',started=false;
+   const snap=()=>JSON.stringify([f0.gameField.value.trim(),f0.serverField.value.trim(),f0.qty.value]);
+   function reset(){
+    if(started)return;
+    quoted='';pay.hidden=cancel.hidden=true;check.hidden=false;check.disabled=false;
+    info.textContent='Sign in through My wallet first. One package per wallet order.';
+   }
+   reset();
+   [f0.gameField,f0.serverField,f0.qty].forEach(n=>n.addEventListener('input',reset));
+   cancel.onclick=reset;
+   check.onclick=async()=>{
+    if(walletBusy||sent||submit.disabled||started)return;
+    if(f0.qty.value!=='1'||!f0.gameField.reportValidity()||!f0.serverField.reportValidity()){info.textContent='Use quantity 1 and valid game and server IDs.';return}
+    const item={id:f0.p.remote_id||f0.p.product_id,price:Number(f0.p.price),qty:1,game_id:f0.gameField.value.trim(),server_id:f0.serverField.value.trim()};
+    walletBusy=true;check.disabled=submit.disabled=true;signature=snap();info.textContent=isMagic?'Checking MCGG package… No charge yet.':'Checking player with NUVORA… No charge yet.';
+    try{
+     await window.nvRkRequest('rk_quote',{token,item});
+     for(let k=0;k<18;k++){
+      await new Promise(resolve=>setTimeout(resolve,3500));
+      if(!panel.isConnected||signature!==snap())return;
+      const answer=await window.nvRkRequest('rk_result',{token});
+      if(answer.failed)throw Error('Unable to verify player. No charge.');
+      if(!answer.nick&&!(answer.manualID&&isMagic))continue;
+      if(signature!==snap())return;
+      quoted=signature;
+      info.textContent=(answer.manualID?'MCGG • Check IDs carefully. Player name not verified':answer.nick)+' · '+item.game_id+' ('+item.server_id+') · '+sku+' · '+item.price.toLocaleString()+' Ks';
+      if(answer.mode==='live'){
+       pay.textContent='Confirm Wallet · '+item.price.toLocaleString()+' Ks';check.hidden=true;pay.hidden=cancel.hidden=false;
+      }else info.textContent+=' · Preview only. No charge.';
+      return;
+     }
+     throw Error('Check timed out. No charge.');
+    }catch(e){info.textContent=e.message||'Open My wallet and sign in.'}
+    finally{walletBusy=false;check.disabled=submit.disabled=false}
+   };
+   pay.onclick=async()=>{
+    if(!quoted||quoted!==snap()||walletBusy||started||sent||submit.disabled)return;
+    try{rememberWebOrder(token,'Checking wallet')}catch{info.textContent='Enable browser storage first.';return}
+    walletBusy=started=true;
+    form.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+    info.textContent='Checking payment. Please wait…';
+    try{
+     const j=await window.nvRkRequest('rk_pay',{token,confirm:true});
+     rememberWebOrder(token,j.order_id);sent=true;
+     if(j.status==='rk_declined'){info.textContent='Insufficient balance. No charge. Reopen checkout after deposit.';return}
+     info.textContent=j.order_id+' · Check Orders for delivery.';onSuccess?.();window.dispatchEvent(new Event('nv-help'));
+    }catch{info.textContent='Payment not confirmed. Check Orders and balance before retrying. Contact support.'}
+   };
+  }
+  form.append(node('h3','Receipt payment'),node('p','KBZPay · WavePay · UAB Pay · AYA Pay · CB Pay'),node('p','Payment number: 09799588922'));const copy=node('button','Copy payment number');copy.type='button';copy.onclick=()=>navigator.clipboard.writeText('09799588922').then(()=>copy.textContent='Copied').catch(()=>copy.textContent='09799588922');form.append(copy,node('p','Verify recipient in wallet before transfer. Admin manually verifies the receipt.'));const receipt=field('Payment screenshot (JPG / PNG, max 2 MB)',{type:'file',accept:'image/jpeg,image/png',required:true});const suffix=field('Transaction ID last 4 or 5 digits',{required:true,inputMode:'numeric',pattern:'[0-9]{4,5}',minLength:4,maxLength:5});const amount=field('Transferred amount (Ks)',{type:'number',min:'1',step:'1',required:true});const submit=node('button','Submit order'),message=node('p');submit.type='submit';form.append(submit,message);let token=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');let sent=false;form.onsubmit=async ev=>{ev.preventDefault();if(sent)return;
+    if(walletBusy||submit.disabled||sent)return;if(Number(amount.value)!==total){message.textContent='Amount must match total.';return;}const f=receipt.files[0];if(!f||f.size>2097152||!['image/jpeg','image/png'].includes(f.type)){message.textContent='Choose JPG or PNG under 2 MB.';return;}submit.disabled=true;const controls=[...form.querySelectorAll('input')];controls.forEach(x=>x.disabled=true);try{try{rememberWebOrder(token,'Check submission')}catch{throw Error('Allow browser storage to receive this order.')}message.textContent='Submitting your order securely…';const encoded=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f);});const j=await window.nvRkRequest('web_submit',{token,items:fields.map(f=>({id:f.p.remote_id||f.p.product_id,price:f.p.price,qty:Number(f.qty.value),game_id:f.gameField?.value||'',server_id:f.serverField?.value||''})),contact:contact?.value||'',name:name?.value,address:address?.value,suffix:suffix.value,amount:Number(amount.value),mime:f.type,receipt:encoded});sent=true;rememberWebOrder(token,j.order_id);message.textContent='Order '+j.order_id+' · '+j.status+' · Awaiting verification.';onSuccess?.();if(document.querySelector('#nv-store'))window.dispatchEvent(new Event('nv-help'));else tracking(review);}catch(err){message.textContent='Submission not confirmed: '+err.message+'. Check active order before trying again.';submit.disabled=false;controls.forEach(x=>x.disabled=false);}};review.scrollIntoView({block:'nearest'});
   }
 
   // Stage 4C search: catalogue-only, no changes to payment or order API.
@@ -236,7 +300,7 @@
   function premiumArtwork(p){const slug=({"Spotify Premium": "spotify", "YouTube Premium": "youtube", "ChatGPT": "chatgpt", "Gemini": "gemini", "Cursor": "cursor", "Claude": "claude"})[productSection(p)];return slug?{...p,image:'assets/products/animated/premium/'+slug+'-item.gif'}:p;}
   function labelAI(p){return /^(ChatGPT|Gemini|Cursor|Claude)\b/i.test(p.product_name)&&!/ready.made account/i.test(p.product_name)?{...p,product_name:p.product_name+' — Ready-made Account'}:p;}
   function isPremium(p){return isDiscord(p)|| /discord|premium item|digital subscriptions|spotify|youtube|chatgpt|gemini|cursor|claude/i.test(p.category)||p.menu_group==='Premium Item';}
-  function productSection(p){if(isDiscord(p))return 'Discord';const c=searchText(p.category);if(p.product_id.startsWith('fashion-')||c.includes('fashion'))return 'Featured Collections';if(c.includes('mcgg'))return 'Magic Chess: Go Go';if(c.includes('pubg'))return 'PUBG Mobile';if(isPremium(p))return p.menu_section||p.category.replace(/^Premium Item\s*[:/| -]+/i,'');if(p.menu_section)return p.menu_section;if(c.includes('myanmar server'))return 'Myanmar Server';if(c.includes('normal diamond'))return 'Normal Diamond';if(c.includes('double diamond'))return 'Double Diamond';if(c.includes('special bundle')||c.includes('gaming bundles'))return 'Gaming Bundles';return p.category;}
+  function productSection(p){if(isDiscord(p))return 'Discord';const c=searchText(p.category);if(p.product_id.startsWith('fashion-')||c.includes('fashion'))return 'Featured Collections';if(/^(?:♟️?|🎮|💎)?[ ]*(?:MCGG|Magic Chess:?[ ]*Go[ ]*Go)(?:[ ]+Diamonds?)?$/i.test(String(p.category).trim())||c.includes('mcgg'))return 'Magic Chess: Go Go';if(c.includes('pubg'))return 'PUBG Mobile';if(isPremium(p))return p.menu_section||p.category.replace(/^Premium Item\s*[:/| -]+/i,'');if(p.menu_section)return p.menu_section;if(c.includes('myanmar server'))return 'Myanmar Server';if(c.includes('normal diamond'))return 'Normal Diamond';if(c.includes('double diamond'))return 'Double Diamond';if(c.includes('special bundle')||c.includes('gaming bundles'))return 'Gaming Bundles';return p.category;}
   function matchesProduct(p,q){const section=productSection(p);const aliases={'Normal Diamond':'mlbb mobile legends global diamonds','Double Diamond':'mlbb mobile legends global diamonds','Myanmar Server':'mlbb mobile legends myanmar diamonds','Gaming Bundles':'mlbb mobile legends special bundle','Magic Chess: Go Go':'mcgg magic chess go go','PUBG Mobile':'pubg uc','Featured Collections':'fashion shirt clothing'};const hay=searchText([p.product_name,p.category,aliases[section]||''].join(' '));return searchText(q).split(' ').filter(Boolean).every(word=>hay.includes(word));}
   const mainSearch=document.getElementById('catalogueSearch');
   const mainQuery=document.getElementById('catalogueQuery');
@@ -299,7 +363,7 @@
     try { ({rows,live}=await browseCatalogue()); }
     catch { if(token===generation){panel.replaceChildren(node('p','Catalogue unavailable'));const back=node('button','← Main Space');back.className='space-back';back.onclick=showCategories;panel.append(back);} return; }
     if(token!==generation)return;
-    const match=p=>{const c=p.category,n=p.product_name; switch(item){case 'Normal Diamond':return c.includes('Normal Diamond');case 'Double Diamond':return c.includes('Double Diamond');case 'Global Server':return /Normal Diamond|Double Diamond|Special Bundle/.test(c);case 'Myanmar Server':return c.includes('Myanmar Server');case 'PUBG Mobile':return c.includes('PUBG');case 'Magic Chess: Go Go':return c.includes('MCGG');case 'Gaming Bundles':return productSection(p)==='Gaming Bundles';case 'Featured Collections':return p.product_id.startsWith('fashion-');case 'Long Sleeve':return p.product_id.startsWith('fashion-')&&n.includes('LS');case 'Wide Pants':return p.product_id.startsWith('fashion-')&&n.includes('Wide Pants');case 'T-Shirt':return p.product_id.startsWith('fashion-')&&/T-Shirt|Triple Star/.test(n);default:return productSection(p)===item;}};
+    const match=p=>{const c=p.category,n=p.product_name; switch(item){case 'Normal Diamond':return c.includes('Normal Diamond');case 'Double Diamond':return c.includes('Double Diamond');case 'Global Server':return /Normal Diamond|Double Diamond|Special Bundle/.test(c);case 'Myanmar Server':return c.includes('Myanmar Server');case 'PUBG Mobile':return c.includes('PUBG');case 'Magic Chess: Go Go':return /^(?:♟️?|🎮|💎)?[ ]*(?:MCGG|Magic Chess:?[ ]*Go[ ]*Go)(?:[ ]+Diamonds?)?$/i.test(c.trim())||c.includes('MCGG');case 'Gaming Bundles':return productSection(p)==='Gaming Bundles';case 'Featured Collections':return p.product_id.startsWith('fashion-');case 'Long Sleeve':return p.product_id.startsWith('fashion-')&&n.includes('LS');case 'Wide Pants':return p.product_id.startsWith('fashion-')&&n.includes('Wide Pants');case 'T-Shirt':return p.product_id.startsWith('fashion-')&&/T-Shirt|Triple Star/.test(n);default:return productSection(p)===item;}};
     rows=rows.filter(match); panel.replaceChildren(); const back=document.createElement('button'); back.className='space-back'; back.textContent='← Main Space'; back.onclick=()=>{generation++;panel.hidden=true;document.body.classList.remove('shopping-open');}; panel.append(back); const cartButton=document.createElement('button');cartButton.className='space-back';cartButton.textContent='Cart ('+cart.length+')';panel.append(cartButton);
     const heading=document.createElement('h3');heading.textContent=item;panel.append(heading);if(['ChatGPT','Gemini','Cursor','Claude'].includes(item))panel.append(node('p','Ready-made Account'));
     const status=document.createElement('p');status.textContent=live?'Live catalogue · Sheet prices loaded':'Saved catalogue preview — live prices not verified';panel.append(status);
@@ -375,6 +439,7 @@
       const j=latest,fail=j.status==='rejected',step=fail?1:({pending:1,approved:2,delivered:3})[j.status];
       title.textContent='Order #'+j.order_id;
       hint.textContent=fail?'Payment rejected · Contact support':step===3?'Order ready · Tap Ready to view delivery':'Tap a step for details';
+      if(j.relay)hint.textContent=({rk_charging:'Payment under review · Do not pay again',rk_ready:'Payment received · Queued',rk_sending:'Top-up in progress',rk_review:'Order under review · Do not pay again',rk_closed:'Review closed · Contact support',rk_declined:'Insufficient balance · No charge',delivered:'Top-up delivered ✓'})[j.relay]||hint.textContent;
       side.replaceChildren();detail.replaceChildren();detail.hidden=chosen<0;
       labels.forEach((name,k)=>{
         const done=k<step||step===3;
@@ -384,6 +449,7 @@
         if(k===step)b.setAttribute('aria-current','step');
         b.append(node('span',done?'✓':fail&&k===step?'×':String(k+1)),node('b',name));
       });
+      if(['rk_charging','rk_closed','rk_declined','rk_review'].includes(j.relay)){detail.hidden=true;return;}
       if(chosen<0)return;
       const i=chosen, done=i<step||step===3;
       button(detail,'×',()=>{chosen=-1;render();side.children[i].focus()}).setAttribute('aria-label','Close details');
@@ -418,7 +484,7 @@
         if(!box.isConnected)return;
         if(!['pending','approved','delivered','rejected'].includes(j.status))throw Error('Unknown order status');
         note.textContent='';
-        const signature=JSON.stringify([j.order_id,j.status,j.total,j.gift_link,j.redeem_code]);
+        const signature=JSON.stringify([j.order_id,j.status,j.relay,j.total,j.gift_link,j.redeem_code]);
         if(signature!==last){if(j.status==='delivered')chosen=3;else if(latest&&latest.status!==j.status)chosen=-1;latest=j;render();last=signature}
         if(['delivered','rejected'].includes(j.status))clearInterval(timer);
       }catch(e){note.textContent='Unable to refresh. Check your connection and retry.'}

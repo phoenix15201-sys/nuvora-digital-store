@@ -79,7 +79,7 @@ async function call(action,extra={}){
  if(!api)throw Error('Store configuration unavailable.');
  const write=action==='nv_deposit_submit';
  const abort=new AbortController();
- const timer=setTimeout(()=>abort.abort(),write?90000:20000);
+ const timer=setTimeout(()=>abort.abort(),(write||action==='rk_pay'||action==='web_submit')?90000:20000);
  let j;
  try {
   const r=await fetch(api,{signal:abort.signal,method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action,session,...extra})});
@@ -95,6 +95,11 @@ async function call(action,extra={}){
  if(!j.ok)throw Error(j.error||'Request unavailable.');
  return j;
 }
+window.nvRkRequest=(action,payload)=>{
+ if(!['rk_quote','rk_result','rk_pay','web_submit'].includes(action))throw Error('Unknown checkout');
+ if(!session&&action!=='web_submit')throw Error('Open My wallet and sign in with Telegram first.');
+ return call(action,payload);
+};
 let sdkPromise;
 function telegramSDK(){
  if(window.Telegram?.Login?.auth)return Promise.resolve();
