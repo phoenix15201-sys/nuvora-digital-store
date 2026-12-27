@@ -102,45 +102,31 @@ export default {
     if (r.method !== "POST") return resp("Missing", 404);
     if (path === "/wake" && equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET))
       return post(e, "relay", { wake: true });
-    if (
-      path === "/install" &&
-      equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET)
-    ) {
-      if (
-        !/^[A-Za-z0-9_-]{32,128}$/.test(e.WEBHOOK_SECRET) ||
-        !/^\d+$/.test(owner(e)) ||
-        !/^https:\/\/[\w-]+\.[\w-]+\.workers\.dev$/.test(e.PUBLIC_URL)
-      )
-        return resp("Config", 400);
-      let status;
+    if (path === "/install") return resp("INSTALL_LOCKED", 403);
+    if (path === "/diagnose") {
+      if (!equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET)) return resp("WAKE_KEY_ERROR",403);
+      if (!e.GAS_URL) return resp("GAS_URL_MISSING",400);
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(e.GAS_URL)) return resp("GAS_URL_FORMAT",400);
+      if (!e.SHOP_SECRET) return resp("SHOP_SECRET_MISSING",400);
+      if (!/^[a-f0-9]{64}$/.test(e.SHOP_SECRET)) return resp("SHOP_SECRET_FORMAT",400);
       try {
-        status = await api(e, "cf_status");
-      } catch (err) {
-        return resp(
-          err.message === "SHOP_SECRET"
-            ? "SHOP_SECRET"
-            : "GAS_URL or deployment access",
-          502,
-        );
+        const q = await fetch(e.GAS_URL, {
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({action:"cf_status",secret:e.SHOP_SECRET}),
+          signal:AbortSignal.timeout(25000)
+        });
+        if (!q.ok) return resp("GOOGLE_HTTP_"+q.status,502);
+        if (q.url.startsWith("https://accounts.google.com/")) return resp("GOOGLE_LOGIN",502);
+        const raw = await q.text();
+        let j;
+        try { j = JSON.parse(raw); }
+        catch { return resp(raw.trim().startsWith("<")?"GOOGLE_HTML":"GOOGLE_NON_JSON",502); }
+        if (j?.error === "Unauthorized") return resp("CHECK_SHOP_SECRET_AND_OWNER_ID",502);
+        if (!j?.ok || j.mode!=="preview" || !j.web) return resp("CHECK_PROJECT_VERSION",502);
+        return resp("GAS_OK");
+      } catch(ex) {
+        return resp(["TimeoutError","AbortError"].includes(ex.name)?"GOOGLE_TIMEOUT":"GOOGLE_FETCH_ERROR",502);
       }
-      if (!status.web) return resp("Set WEB_ORDERS_ENABLED=yes", 409);
-      if (status.mode !== "preview" || (e.LIVE === "YES" && RELEASE_APPROVED))
-        return resp("Preview required", 409);
-      const identity = await bot(e, "getMe", {}).catch(() => null);
-      if (!identity) return resp("Check BOT_TOKEN", 502);
-      if (
-        !e.PREVIEW_BOT_USERNAME ||
-        identity.username.toLowerCase() !==
-          e.PREVIEW_BOT_USERNAME.replace(/^@/, "").toLowerCase()
-      )
-        return resp("Check test bot", 409);
-      await bot(e, "setWebhook", {
-        url: e.PUBLIC_URL + "/telegram",
-        secret_token: e.WEBHOOK_SECRET,
-        allowed_updates: ["message", "callback_query"],
-        drop_pending_updates: false,
-      });
-      return resp("Installed");
     }
     if (
       path !== "/telegram" ||
