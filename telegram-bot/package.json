@@ -1,0 +1,20 @@
+{
+  "name": "nuvora-cloud",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@mtcute/convert": "^0.32.9",
+    "@mtcute/web": "^0.32.9"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}
