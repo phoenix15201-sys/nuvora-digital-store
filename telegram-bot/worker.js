@@ -1,5 +1,24 @@
 import { ask } from "./supplier.js";
 import { command, nick, verify } from "./rules.js";
+const replyRows = [
+  ["🛍 SHOP"],
+  ["💳 MY BALANCE", "💰 DEPOSIT"],
+  ["📦 MY ORDERS", "🎧 SUPPORT"],
+];
+const replyCommands = new Map([
+  ["SHOP", "/shop"], ["DIRECT BUY", "/shop"], ["PRODUCTS", "/shop"],
+  ["WALLET BUY", "/shop"], ["BUY WITH BALANCE", "/shop"],
+  ["MY BALANCE", "/balance"], ["MY WALLET", "/balance"],
+  ["DEPOSIT", "/deposit"], ["MY ORDERS", "/orders"],
+  ["SUPPORT", "/support"], ["CONTACT ADMIN", "/support"],
+]);
+function replyCommand(text) {
+  const label = text.normalize("NFKC")
+    .replace(/[\uFE0E\uFE0F\u200B-\u200D]/gu, "")
+    .trim().replace(/^[🛍💳💰📦🎧⚡✦💎👛✨✧💗]\s*/u, "")
+    .replace(/\s+/gu, " ").toUpperCase();
+  return replyCommands.get(label);
+}
 const resp = (s = "OK", status = 200) => new Response(s, { status });
 const equal = (a, b) =>
   !!a &&
@@ -110,7 +129,7 @@ export default {
   },
   async fetch(r, e, ctx) {
     const path = new URL(r.url).pathname;
-    if (path === "/" && r.method === "GET") return resp("NUVORA • Live 1.0");
+    if (path === "/" && r.method === "GET") return resp("NUVORA Live 1.0.2");
     if (r.method !== "POST") return resp("Missing", 404);
     if (["/install-live", "/pause-live", "/diagnose"].includes(path)) {
       if (!equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET))
@@ -122,6 +141,8 @@ export default {
       )
         return resp("PUBLIC_URL", 400);
       if (path === "/diagnose") {
+        const issue=secretProblem(e);
+        if(issue)return resp(issue,400);
         try {
           return resp((await api(e, "cf_status")).ok ? "GAS_OK" : "GAS_ERROR");
         } catch {
@@ -135,19 +156,8 @@ export default {
         !url(e)
       )
         return resp("CHECK_LIVE_OWNER_PAYINFO_SHOP_URL", 400);
-      if (
-        !/^[A-Za-z0-9_-]{32,128}$/.test(e.WEBHOOK_SECRET || "") ||
-        !e.STORE_SECRET ||
-        /changeme/i.test(e.STORE_SECRET) ||
-        !e.SHOP_SECRET ||
-        new Set([
-          e.SHOP_SECRET,
-          e.WAKE_SECRET,
-          e.WEBHOOK_SECRET,
-          e.STORE_SECRET,
-        ]).size !== 4
-      )
-        return resp("CHECK_DISTINCT_SECRETS", 400);
+      const problem=secretProblem(e);
+      if(problem)return resp(problem,400);
       if (missingKeys(e).length)
         return resp("MISSING_" + missingKeys(e)[0], 400);
       if (!e.STORE_URL || e.STORE_URL === e.GAS_URL)
@@ -571,7 +581,9 @@ export class Box {
     const e = this.e,
       s = this.s,
       id = d.id,
-      t = (d.text || "").trim(),
+      raw = (d.text || "").trim(),
+      nav = d.cb ? undefined : replyCommand(raw),
+      t = nav || raw,
       [cmd, a, b] = t.split(/\s+/),
       admin = allowed(e, id),
       isOwner = owner(e) === id;
@@ -585,6 +597,19 @@ export class Box {
       valid = st.exp > Date.now(),
       home = [btn("🏠 Home", "/start")];
     const shop = url(e) ? [[{ text: "🌐 Website", url: url(e) }]] : [];
+    if (cmd === "/menu") {
+      await reset();
+      return bot(e, "sendMessage", {
+        chat_id: id,
+        text: "NUVORA • Main menu\nWeb login & more → /start",
+        reply_markup: {
+          keyboard: replyRows.map(row => row.map(text => ({ text }))),
+          resize_keyboard: true,
+          is_persistent: true,
+        },
+      });
+    }
+    if (nav && valid) await reset();
     if (["/start", "/help", "/cancel"].includes(cmd)) {
       await reset();
       return say(
@@ -1068,4 +1093,20 @@ export class Box {
     }
     return say("Use /start to refresh. If paid, check /orders first.", [home]);
   }
+}
+
+function secretProblem(e) {
+  const keys=["STORE_SECRET","SHOP_SECRET","WAKE_SECRET","WEBHOOK_SECRET"];
+  for(const key of keys){
+    if(typeof e[key]!=="string"||!e[key].trim())return "MISSING_"+key;
+    if(e[key]!==e[key].trim())return "WHITESPACE_"+key;
+  }
+  if(/changeme/i.test(e.STORE_SECRET))return "STORE_SECRET_HAS_CHANGEME";
+  if(!/^[A-Za-z0-9_-]{32,128}$/.test(e.WEBHOOK_SECRET))return "WEBHOOK_SECRET_FORMAT";
+  for(const [i,key] of keys.entries()){
+    for(const other of keys.slice(i+1)){
+      if(e[key]===e[other])return "DUPLICATE_"+key+"_AND_"+other;
+    }
+  }
+  return "";
 }
