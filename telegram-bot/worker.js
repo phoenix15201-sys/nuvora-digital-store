@@ -1,4 +1,3 @@
-const RELEASE_APPROVED = false;
 import { ask } from "./supplier.js";
 import { command, nick, verify } from "./rules.js";
 const resp = (s = "OK", status = 200) => new Response(s, { status });
@@ -37,17 +36,28 @@ const url = (e) => (e.SHOP_URL?.startsWith("https://") ? e.SHOP_URL : null);
 const nonce = () => crypto.randomUUID().replaceAll("-", "");
 const money = (x) => Number(x).toLocaleString("en-US") + " Ks";
 async function api(e, action, args = {}) {
+  const control = action === "cf_status";
+  const endpoint = control ? e.GAS_URL : e.STORE_URL;
+  const key = control ? e.SHOP_SECRET : e.STORE_SECRET;
+  if (action === "cf_checkout") {
+    if (
+      !["rk_quote", "rk_pay", "rk_result"].includes(args.step) ||
+      !args.session
+    )
+      throw Error("checkout");
+    action = args.step;
+  }
   if (
     !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(
-      e.GAS_URL,
+      endpoint,
     ) ||
-    !e.SHOP_SECRET
+    !key
   )
     throw Error("GAS config");
-  const r = await fetch(e.GAS_URL, {
+  const r = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...args, action, secret: e.SHOP_SECRET }),
+    body: JSON.stringify({ ...args, action, secret: key }),
     signal: AbortSignal.timeout(25000),
   });
   const j = await r.json().catch(() => {
@@ -55,7 +65,8 @@ async function api(e, action, args = {}) {
   });
   if (!r.ok || !j?.ok) {
     const msg = String(j?.error || "");
-    if (/unauthorized/i.test(msg)) throw Error("SHOP_SECRET");
+    if (/unauthorized/i.test(msg))
+      throw Error(control ? "SHOP_SECRET" : "STORE_SECRET");
     if (/15 seconds/.test(msg)) throw Error("WAIT_15");
     if (/price|package changed|coin setup/i.test(msg))
       throw Error("PRICE_CHANGED");
@@ -92,41 +103,56 @@ const send = (e, id, text, rows = []) =>
 const alert = (e, t) => send(e, owner(e), t).catch(() => {});
 export default {
   async scheduled(_, e) {
-    if (e.LIVE === "YES" && RELEASE_APPROVED)
-      await post(e, "relay", { wake: true });
+    if (e.LIVE === "YES") {
+      const queued = await post(e, "relay", { wake: true });
+      if (queued.ok) await post(e, "relay", { inbox: true });
+    }
   },
   async fetch(r, e, ctx) {
     const path = new URL(r.url).pathname;
-    if (path === "/" && r.method === "GET")
-      return resp("NUVORA • Cloud preview 0.2");
+    if (path === "/" && r.method === "GET") return resp("NUVORA • Live 1.0");
     if (r.method !== "POST") return resp("Missing", 404);
-    if (path === "/wake" && equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET))
-      return post(e, "relay", { wake: true });
-    if (path === "/install") return resp("INSTALL_LOCKED", 403);
-    if (path === "/diagnose") {
-      if (!equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET)) return resp("WAKE_KEY_ERROR",403);
-      if (!e.GAS_URL) return resp("GAS_URL_MISSING",400);
-      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(e.GAS_URL)) return resp("GAS_URL_FORMAT",400);
-      if (!e.SHOP_SECRET) return resp("SHOP_SECRET_MISSING",400);
-      if (!/^[a-f0-9]{64}$/.test(e.SHOP_SECRET)) return resp("SHOP_SECRET_FORMAT",400);
-      try {
-        const q = await fetch(e.GAS_URL, {
-          method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({action:"cf_status",secret:e.SHOP_SECRET}),
-          signal:AbortSignal.timeout(25000)
-        });
-        if (!q.ok) return resp("GOOGLE_HTTP_"+q.status,502);
-        if (q.url.startsWith("https://accounts.google.com/")) return resp("GOOGLE_LOGIN",502);
-        const raw = await q.text();
-        let j;
-        try { j = JSON.parse(raw); }
-        catch { return resp(raw.trim().startsWith("<")?"GOOGLE_HTML":"GOOGLE_NON_JSON",502); }
-        if (j?.error === "Unauthorized") return resp("CHECK_SHOP_SECRET_AND_OWNER_ID",502);
-        if (!j?.ok || j.mode!=="preview" || !j.web) return resp("CHECK_PROJECT_VERSION",502);
-        return resp("GAS_OK");
-      } catch(ex) {
-        return resp(["TimeoutError","AbortError"].includes(ex.name)?"GOOGLE_TIMEOUT":"GOOGLE_FETCH_ERROR",502);
+    if (["/install-live", "/pause-live", "/diagnose"].includes(path)) {
+      if (!equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET))
+        return resp("WAKE_KEY_ERROR", 403);
+      if (path === "/pause-live") return post(e, "relay", { pause: true });
+      if (
+        e.PUBLIC_URL !== new URL(r.url).origin ||
+        !/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(e.PUBLIC_URL)
+      )
+        return resp("PUBLIC_URL", 400);
+      if (path === "/diagnose") {
+        try {
+          return resp((await api(e, "cf_status")).ok ? "GAS_OK" : "GAS_ERROR");
+        } catch {
+          return resp("GAS_ERROR", 502);
+        }
       }
+      if (
+        e.LIVE !== "YES" ||
+        !/^[1-9]\d{0,15}$/.test(owner(e)) ||
+        !e.PAYINFO?.trim() ||
+        !url(e)
+      )
+        return resp("CHECK_LIVE_OWNER_PAYINFO_SHOP_URL", 400);
+      if (
+        !/^[A-Za-z0-9_-]{32,128}$/.test(e.WEBHOOK_SECRET || "") ||
+        !e.STORE_SECRET ||
+        /changeme/i.test(e.STORE_SECRET) ||
+        !e.SHOP_SECRET ||
+        new Set([
+          e.SHOP_SECRET,
+          e.WAKE_SECRET,
+          e.WEBHOOK_SECRET,
+          e.STORE_SECRET,
+        ]).size !== 4
+      )
+        return resp("CHECK_DISTINCT_SECRETS", 400);
+      if (missingKeys(e).length)
+        return resp("MISSING_" + missingKeys(e)[0], 400);
+      if (!e.STORE_URL || e.STORE_URL === e.GAS_URL)
+        return resp("CHECK_STORE_URL", 400);
+      return post(e, "relay", { install: true });
     }
     if (
       path !== "/telegram" ||
@@ -146,8 +172,9 @@ export default {
       !Number.isSafeInteger(f?.id)
     )
       return resp();
-    if ((e.LIVE !== "YES" || !RELEASE_APPROVED) && String(f.id) !== owner(e))
-      return resp();
+    if (e.LIVE !== "YES") return resp();
+    if (!(await post(e, "relay", { gate: true })).ok)
+      return resp("Paused", 503);
     if (q)
       ctx.waitUntil(
         bot(e, "answerCallbackQuery", { callback_query_id: q.id }).catch(
@@ -174,6 +201,58 @@ export class Box {
   async fetch(r) {
     const d = await r.json(),
       s = this.s;
+    if (d.inbox) {
+      if (!(await s.get("enabled"))) return resp("Paused", 503);
+      const queue = await api(this.e, "nv_queue");
+      const ids = queue.orders.map((o) => o.id).slice(0, 10);
+      const tag = JSON.stringify(ids);
+      if (ids.length && tag !== (await s.get("inboxTag"))) {
+        await send(
+          this.e,
+          owner(this.e),
+          "Website • " +
+            queue.pending +
+            " pending\n" +
+            ids.join("\n") +
+            "\n/webadminlogin",
+        );
+      }
+      await s.put("inboxTag", tag);
+      for (const id of queue.unsent.slice(0, 2))
+        await api(this.e, "nv_dispatch", { id });
+      return resp();
+    }
+    if (d.gate)
+      return resp(
+        "Gate",
+        (await s.get("enabled")) && this.e.LIVE === "YES" ? 200 : 503,
+      );
+    if (d.pause) {
+      if (this.active) return resp("BUSY", 409);
+      const current = await bot(this.e, "getWebhookInfo", {}).catch(() => null);
+      if (
+        !current ||
+        (current.url && current.url !== this.e.PUBLIC_URL + "/telegram")
+      )
+        return resp("CHECK_WEBHOOK", 409);
+      await s.put("enabled", false);
+      await s.deleteAlarm();
+      try {
+        await bot(this.e, "deleteWebhook", { drop_pending_updates: false });
+        return resp("PAUSED");
+      } catch {
+        return resp("CHECK_WEBHOOK", 502);
+      }
+    }
+    if (d.install) {
+      if (this.active) return resp("BUSY", 409);
+      this.active = true;
+      try {
+        return await this.install();
+      } finally {
+        this.active = false;
+      }
+    }
     if (d.catalog) {
       try {
         if (d.refresh) {
@@ -226,9 +305,11 @@ export class Box {
       if (!b || b.id !== d.unblock || this.active)
         return resp("Not cleared", 409);
       await s.delete("block");
+      await s.setAlarm(Date.now() + 500);
       return resp("Cleared");
     }
     if (d.wake || d.probe) {
+      if (!(await s.get("enabled"))) return resp("Paused", 503);
       if (missingKeys(this.e).length) return resp("Supplier config", 503);
       if (d.probe) await s.put("probe", d.probe);
       await s.put("relay", true);
@@ -243,23 +324,78 @@ export class Box {
     });
     return resp();
   }
+  async install() {
+    const e = this.e,
+      s = this.s;
+    let stage = "CHECK_GAS_URL_OR_SHOP_SECRET";
+    try {
+      const meta = await api(e, "cf_status");
+      if (meta.version !== "live1" || meta.owner !== owner(e))
+        return resp("CHECK_TELEGRAM_PROJECT_OWNER", 409);
+      if (meta.open || (await s.get("block")))
+        return resp("REVIEW_OPEN_ORDERS", 409);
+      stage = "CHECK_STORE_URL_OR_STORE_SECRET";
+      const h = await api(e, "nv_health");
+      if (h.missing?.length || !h.folder)
+        return resp("CHECK_STORE_SHEETS_FOLDER", 409);
+      stage = "CHECK_PRODUCT_HEADERS";
+      const products = (await api(e, "pricing_state")).products.filter(
+        (i) => i.active && i.price > 0,
+      );
+      const sig = (a) => JSON.stringify(a.map((x) => JSON.stringify(x)).sort());
+      if (
+        !products.length ||
+        sig(meta.products) !==
+          sig(products.map((i) => [i.id, i.price, i.category, i.name]))
+      )
+        return resp("CATALOG_MISMATCH", 409);
+      stage = "CHECK_BOT_TOKEN";
+      const me = await bot(e, "getMe", {});
+      if (me.username?.toLowerCase() !== "nuvoraa_bot")
+        return resp("WRONG_BOT", 409);
+      const wh = await bot(e, "getWebhookInfo", {});
+      if (wh.url && wh.url !== e.PUBLIC_URL + "/telegram")
+        return resp("OTHER_WEBHOOK", 409);
+      stage = "CHECK_RIKKA_LOGIN_OR_NETWORK";
+      await ask(e, null);
+      stage = "CHECK_WEBHOOK";
+      await bot(e, "setWebhook", {
+        url: e.PUBLIC_URL + "/telegram",
+        secret_token: e.WEBHOOK_SECRET,
+        allowed_updates: ["message", "callback_query"],
+        drop_pending_updates: false,
+      });
+      await s.delete("probe");
+      await s.put({ enabled: true, relay: true, connected: Date.now() });
+      await s.setAlarm(Date.now() + 1000);
+      return resp("LIVE_INSTALLED");
+    } catch {
+      return resp(stage, 502);
+    }
+  }
   async ready() {
     return (
       this.e.LIVE === "YES" &&
-      RELEASE_APPROVED &&
-      Number(await this.s.get("verified")) > Date.now() - 86400000 &&
-      !(await this.s.get("block"))
+      !!(await this.s.get("enabled")) &&
+      !(await this.s.get("block")) &&
+      Number(await this.s.get("connected")) > Date.now() - 86400000
     );
   }
   async alarm() {
     const s = this.s,
       e = this.e;
     if (await s.get("relay")) {
+      if (!(await s.get("enabled")) || e.LIVE !== "YES") return;
+      if (this.active) {
+        await s.setAlarm(Date.now() + 3000);
+        return;
+      }
       this.active = true;
       try {
         await this.relay();
       } catch {
-        await s.delete("verified");
+        if (Number((await s.get("warned")) || 0) > Date.now() - 900000) return;
+        await s.put("warned", Date.now());
         await alert(
           e,
           "⚠️ Rikka connection or backend failed. Check /status. Do not resubmit paid orders.",
@@ -273,20 +409,22 @@ export class Box {
       await s.delete(key);
       await s.setAlarm(Date.now() + 45000);
       try {
-        await this.handle(d);
+        if ((await post(e, "relay", { gate: true })).ok) await this.handle(d);
       } catch (err) {
         const hint = {
           WAIT_15: "Wait 15 seconds and reopen /shop.",
-          PRICE_CHANGED: "Price or coin setup changed. Use /refresh.",
+          PRICE_CHANGED: "Check current price or coin setup. Reopen /shop.",
           EXPIRED: "Account check expired. Reopen /shop.",
           RIKKA_OFFLINE: "Check Rikka secrets and Apps Script wake settings.",
           GAS_RESPONSE: "Check /exec deployment access.",
           SHOP_SECRET: "Check SHOP_SECRET.",
           CATALOG: "Check Sheet Product and /exec settings.",
-          cf_checkout:
-            "Check product, game IDs, backend preview settings or /status.",
+          cf_checkout: "Check product, game IDs, backend settings or /status.",
         }[err.message];
-        if (hint && !RELEASE_APPROVED) {
+        if (
+          ["WAIT_15", "PRICE_CHANGED", "EXPIRED"].includes(err.message) &&
+          !d.text?.startsWith("pay:")
+        ) {
           await send(e, d.id, hint + " No charge.").catch(() => {});
           continue;
         }
@@ -317,6 +455,8 @@ export class Box {
     }
     if ((await s.list({ prefix: "event:", limit: 1 })).size)
       await s.setAlarm(Date.now() + 20);
+    if ((await s.get("walletLogin"))?.exp < Date.now())
+      await s.delete("walletLogin");
     const stale = [...(await s.list({ prefix: "seen:", limit: 60 }))]
       .filter(([, ts]) => ts < Date.now() - 172800000)
       .map(([k]) => k);
@@ -337,6 +477,7 @@ export class Box {
       );
       if (!name) throw Error("role");
       await s.put("verified", Date.now());
+      await s.put("connected", Date.now());
       await alert(
         e,
         "✅ Rikka role validated • " +
@@ -344,11 +485,11 @@ export class Box {
           " • No purchase. Valid for 24 hours.",
       );
     }
-    if (
-      (e.LIVE !== "YES" || !RELEASE_APPROVED) &&
-      (await api(e, "cf_status")).mode !== "preview"
-    )
-      return;
+    if (await s.get("block")) return;
+    if (Number((await s.get("connected")) || 0) < Date.now() - 82800000) {
+      await ask(e, null);
+      await s.put("connected", Date.now());
+    }
     const live = await this.ready();
     const r = await api(e, "rk_next", { live, busy: !live });
     if (r.role) {
@@ -360,7 +501,7 @@ export class Box {
         await ask(e, ".role " + j.game + " (" + j.zone + ")"),
       );
       await api(e, "rk_name", { key: j.key, nick: name });
-      if (!name) throw Error("role");
+      if (name) await s.put("verified", Date.now());
       await s.setAlarm(Date.now() + 150);
       return;
     }
@@ -374,6 +515,10 @@ export class Box {
       if (Number(await s.get("last:" + cmd)) > Date.now() - 3600000)
         throw Error("duplicate");
       await s.put("last:" + cmd, Date.now());
+      const old = [...(await s.list({ prefix: "last:", limit: 50 }))]
+        .filter(([, ts]) => ts < Date.now() - 3600000)
+        .map(([k]) => k);
+      if (old.length) await s.delete(old);
       const sn = verify(cmd, await ask(e, cmd), j.cost);
       await s.put("block", { id: j.id, sn });
       await api(e, "rk_finish", { id: j.id, sn });
@@ -482,11 +627,6 @@ export class Box {
         [home],
       );
     }
-    if (
-      (e.LIVE !== "YES" || !RELEASE_APPROVED) &&
-      ["/weblogin", "/webadminlogin"].includes(cmd)
-    )
-      return say("Website login disabled for test bot.");
     if (cmd === "/weblogin" || (cmd === "/webadminlogin" && admin)) {
       if ((await s.get("login")) > Date.now() - 30000)
         return say("Wait 30 seconds.");
@@ -496,44 +636,79 @@ export class Box {
         role: cmd === "/weblogin" ? "customer" : "admin",
       });
       if (!/^[a-f0-9]{64}$/.test(j.token)) throw Error("login");
-      return say("Private login • Do not share\n" + j.token, shop);
+      if (cmd === "/weblogin")
+        await s.put("walletLogin", {
+          session: j.token,
+          exp: Date.now() + 1650000,
+        });
+      return bot(e, "sendMessage", {
+        chat_id: id,
+        text: "Private login • Do not share\n" + j.token,
+        protect_content: true,
+        reply_markup: { inline_keyboard: shop },
+      });
     }
-    if (admin && (e.LIVE !== "YES" || !RELEASE_APPROVED) && cmd === "/admin")
-      return say(
-        "/status • /refresh • /rkcheck GAME_ID ZONE • Test mode. No payments.",
-      );
-    if (
-      admin &&
-      (e.LIVE !== "YES" || !RELEASE_APPROVED) &&
-      [
-        "/resolve",
-        "/approve",
-        "/reject",
-        "/setrate",
-        "/setmarkup",
-        "/setcoin",
-        "/setprice",
-        "/pending",
-        "/weborders",
-      ].includes(cmd)
-    )
-      return say("Disabled in preview.");
     if (admin) {
+      if (cmd === "/stock") {
+        const list = (await api(e, "pricing_state")).products.filter(
+          (p) => p.active,
+        );
+        for (let i = 0; i < list.length; i += 12)
+          await say(
+            list
+              .slice(i, i + 12)
+              .map(
+                (p) =>
+                  p.id +
+                  " • " +
+                  p.name +
+                  " • " +
+                  money(p.price) +
+                  " • coin " +
+                  (p.coin_cost || "—"),
+              )
+              .join("\n"),
+          );
+        return;
+      }
+      if (
+        isOwner &&
+        cmd === "/pricinginit" &&
+        Number(a) > 0 &&
+        Number(b) >= 0
+      ) {
+        const key = nonce();
+        await save({
+          key,
+          init: { rate: Number(a), markup: Number(b), costs: [] },
+        });
+        return say("Initialize rate and markup • " + a + " / " + b, [
+          [btn("Confirm", "init:" + key)],
+          home,
+        ]);
+      }
+      if (isOwner && valid && d.cb && st.init && t === "init:" + st.key) {
+        await reset();
+        const j = await api(e, "pricing_init", st.init);
+        return say(
+          j.already_initialized ? "Already initialized" : "Pricing initialized",
+        );
+      }
       if (cmd === "/admin")
         return say(
-          "/status • /webadminlogin • /pending • /weborders\n/approve DEP-ID or /reject DEP-ID\nOwner • /rkcheck GAME_ID ZONE • /setrate NUMBER • /setmarkup NUMBER • /setprice PRODUCT_ID PRICE • /setcoin PRODUCT_ID COST",
+          "/status • /stock • /pricinginit RATE MARKUP • /webadminlogin • /pending • /weborders\n/approve DEP-ID or /reject DEP-ID\nOwner • /rkcheck GAME_ID ZONE • /setrate NUMBER • /setmarkup NUMBER • /setprice PRODUCT_ID PRICE • /setcoin PRODUCT_ID COST",
         );
       if (cmd === "/status") {
-        const j = await api(e, "cf_status"),
+        const j = await api(e, "nv_health"),
           i = await info();
         return say(
           "Backend " +
-            j.mode +
-            " • Web " +
-            j.web +
+            j.version +
+            " • Web folder " +
+            j.folder +
             " • Role check " +
             (i.roleOK ? "passed" : "not verified") +
-            " • Payment " +
+            " • Supplier relay " +
             (i.ready ? "ready" : "off") +
             " • Missing " +
             (i.missing.join(", ") || "none") +
@@ -559,15 +734,78 @@ export class Box {
         (b === "CLOSED" || /^[A-Za-z0-9-]{6,80}$/.test(b || ""))
       ) {
         if ((await info()).blocked !== a) return say("Order mismatch.");
+        if (!valid || st.resolve !== t) {
+          await save({ resolve: t, exp: Date.now() + 90000 });
+          return say(
+            "Check Rikka history. CLOSED does not refund. Repeat identical command within 90s to confirm.",
+          );
+        }
+        await reset();
         await api(e, b === "CLOSED" ? "rk_closed" : "rk_finish", {
           id: a,
           sn: b,
         });
         return say(await (await relay({ unblock: a })).text());
       }
+      if (isOwner && cmd === "/postprices") {
+        if (
+          !/^(@[a-zA-Z0-9_]{5,32}|-100[0-9]{6,})$/.test(e.PRICE_CHANNEL || "")
+        )
+          return say("Set PRICE_CHANNEL first");
+        const key = nonce();
+        await save({ key, channel: e.PRICE_CHANNEL });
+        return say("Publish all active prices to " + e.PRICE_CHANNEL + "?", [
+          [btn("Publish", "post:" + key)],
+          home,
+        ]);
+      }
+      if (
+        isOwner &&
+        valid &&
+        d.cb &&
+        st.channel &&
+        st.channel === e.PRICE_CHANNEL &&
+        t === "post:" + st.key
+      ) {
+        await reset();
+        const list = (await api(e, "pricing_state")).products.filter(
+          (i) => i.active && Number.isSafeInteger(i.price) && i.price > 0,
+        );
+        let text = "💎 NUVORA • Price List",
+          cat = "";
+        for (const i of list) {
+          const line =
+            (cat === i.category ? "" : "\n\n" + i.category) +
+            "\n" +
+            i.name +
+            " • " +
+            money(i.price);
+          if (text.length + line.length > 3600) {
+            await send(e, st.channel, text);
+            text = "💎 NUVORA" + (cat === i.category ? "\n" + cat : "");
+          }
+          text += line;
+          cat = i.category;
+        }
+        await send(e, st.channel, text + "\n\n@Nuvoraa_bot");
+        return say("Published");
+      }
+      if (d.cb && /^dep(ok|no):DEP-[A-F0-9]{8,16}$/.test(t)) {
+        const dep = t.split(":")[1],
+          op = t.startsWith("depok") ? "approve" : "reject";
+        return say(
+          "Verify bank credit and reference first. Send /" +
+            op +
+            " " +
+            dep +
+            " to confirm.",
+        );
+      }
       if (cmd === "/pending") {
         const j = await api(e, "get_pending_deposits");
-        for (const v of j.deposits.slice(0, 5)) {
+        for (const v of j.deposits
+          .filter((v) => !String(v.receipt_file_id).startsWith("drive:"))
+          .slice(0, 5)) {
           const caption = [
             v.deposit_id,
             v.telegram_id,
@@ -575,13 +813,22 @@ export class Box {
             v.transaction_last4_5,
             v.note,
           ].join(" • ");
-          if (v.receipt_file_id.startsWith("drive:"))
+          if (String(v.receipt_file_id).startsWith("drive:"))
             await say(caption + " • Website admin");
           else
             await bot(e, "sendPhoto", {
               chat_id: id,
               photo: v.receipt_file_id,
               caption,
+              protect_content: true,
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    btn("Approve", "depok:" + v.deposit_id),
+                    btn("Reject", "depno:" + v.deposit_id),
+                  ],
+                ],
+              },
             });
         }
         return say(j.deposits.length + " pending • showing first 5");
@@ -596,7 +843,7 @@ export class Box {
       }
       if (
         ["/approve", "/reject"].includes(cmd) &&
-        /^DEP-[A-F0-9]{8}$/i.test(a)
+        /^DEP-(?:[A-F0-9]{8}|[A-F0-9]{16})$/i.test(a)
       ) {
         const v = (await api(e, "get_pending_deposits")).deposits.find(
           (x) => x.deposit_id === a,
@@ -604,7 +851,7 @@ export class Box {
         if (
           !v ||
           String(v.telegram_id) === id ||
-          v.receipt_file_id.startsWith("drive:") ||
+          String(v.receipt_file_id).startsWith("drive:") ||
           (v.note && cmd === "/approve")
         )
           return say(
@@ -642,8 +889,7 @@ export class Box {
       }
     }
     if (cmd === "/deposit") {
-      if (e.LIVE !== "YES" || !RELEASE_APPROVED || !e.PAYINFO)
-        return say("Deposit unavailable in preview.");
+      if (e.LIVE !== "YES" || !e.PAYINFO) return say("Deposit unavailable.");
       await save({ step: "amount" });
       return say("Deposit • Enter amount in Ks", [home]);
     }
@@ -665,7 +911,7 @@ export class Box {
       st.step === "photo" &&
       d.photo &&
       e.LIVE === "YES" &&
-      RELEASE_APPROVED
+      !!e.PAYINFO
     ) {
       await reset();
       const j = await api(e, "create_deposit", {
@@ -741,9 +987,32 @@ export class Box {
       const item = { ...st.item, game_id: m[1], server_id: m[2] || m[3] },
         token = nonce() + nonce();
       await reset();
-      const x = { telegram_id: id, token };
-      await api(e, "cf_checkout", { ...x, step: "rk_quote", item });
-      await save({ step: "quote", item, token, exp: Date.now() + 175000 });
+      if (!(await info()).ready)
+        return say("Auto refill paused. No charge.", [home]);
+      let login = await s.get("walletLogin");
+      if (!login || login.exp < Date.now() + 200000) {
+        const res = await api(e, "final_issue", {
+          telegram_id: id,
+          role: "customer",
+        });
+        login = { session: res.token, exp: Date.now() + 1650000 };
+        await s.put("walletLogin", login);
+      }
+      const x = { telegram_id: id, token, session: login.session };
+      try {
+        await api(e, "cf_checkout", { ...x, step: "rk_quote", item });
+      } catch (error) {
+        if (error.message === "EXPIRED") await s.delete("walletLogin");
+        throw error;
+      }
+      await relay({ wake: true });
+      await save({
+        step: "quote",
+        item,
+        token,
+        session: login.session,
+        exp: Date.now() + 175000,
+      });
       return say(
         item.name +
           " • " +
@@ -756,8 +1025,9 @@ export class Box {
     }
     if (valid && st.step === "quote" && d.cb) {
       const key = st.token.slice(0, 16),
-        x = { telegram_id: id, token: st.token };
+        x = { telegram_id: id, token: st.token, session: st.session };
       if (t === "check:" + key) {
+        await relay({ wake: true });
         const j = await api(e, "cf_checkout", { ...x, step: "rk_result" });
         if (j.failed)
           return say("Account verification failed. No charge.", [home]);
@@ -771,7 +1041,7 @@ export class Box {
             money(st.item.price),
             st.item.game_id + " (" + st.item.server_id + ")",
             j.nick || "MCGG • Verify IDs manually",
-            ok ? "Review before paying" : "Preview • No charge",
+            ok ? "Review before paying" : "Checkout unavailable • No charge",
           ].join("\n"),
           [...(ok ? [[btn("Confirm wallet", "pay:" + key)]] : []), home],
         );
@@ -783,6 +1053,7 @@ export class Box {
           step: "rk_pay",
           confirm: true,
         });
+        await relay({ wake: true });
         return say(
           j.order_id +
             " • " +

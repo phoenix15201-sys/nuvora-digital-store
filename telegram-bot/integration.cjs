@@ -17,52 +17,38 @@ const env = {
   PUBLIC_URL: domain,
   PREVIEW_BOT_USERNAME: "demo_bot",
 };
-const vm = require("node:vm"),
-  cache = new Map();
-let reads = 0,
-  balances = 0;
-const c = {
-  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-  SpreadsheetApp: { flush() {} },
-  CacheService: {
-    getScriptCache: () => ({
-      get: (k) => cache.get(k),
-      put: (k, v) => cache.set(k, v),
-      remove: (k) => cache.delete(k),
-    }),
-  },
-};
-vm.createContext(c);
-vm.runInContext(fs.readFileSync("../backend/Code.gs", "utf8"), c);
-Object.assign(c, {
-  output: (v) => v,
-  secret_: () => key,
-  finalProps_: () => ({
-    getProperty: (k) =>
-      k === "RIKKA_WEB_MODE"
-        ? "preview"
-        : k === "NUVORA_WORKER_URL"
-          ? domain
-          : "yes",
-  }),
-  webToken_: (b) => b.token,
-  pricingConfig_: () => ({}),
-  pricingSheet_: () => 0,
-  pricingRecord_: (p) => p,
-  pricingRows_: () => [
-    {
-      active: true,
-      id: "sku",
-      price: 4500,
-      coin_cost: 39,
-      category: "♟ MCGG Diamond",
-      name: "86 Diamonds",
-    },
-  ],
-  getBalanceFast_: () => ({ ok: true, balance: ++balances }),
+const store = "https://script.google.com/macros/s/store/exec";
+Object.assign(env, {
+  LIVE: "YES",
+  PAYINFO: "Offline demo",
+  SHOP_URL: "https://example.org",
+  STORE_SECRET: "s".repeat(64),
+  STORE_URL: store,
+  WAKE_SECRET: "w".repeat(64),
+  RIKKA_BOT_ID: "1",
+  RIKKA_USER_ID: "2",
+  RIKKA_API_ID: "3",
+  RIKKA_API_HASH: "demo",
+  RIKKA_SESSION: "demo",
 });
-const route = (b) => c.doPost({ postData: { contents: JSON.stringify(b) } });
-assert.equal(route({ action: "cf_status", secret: "wrong" }).ok, false);
+let reads = 0,
+  balances = 0,
+  payments = 0,
+  held = 0,
+  stage = 0,
+  finished = 0;
+const item = {
+  active: true,
+  id: "sku",
+  name: "86 Diamonds",
+  category: "♟ MCGG Diamond",
+  price: 4500,
+  coin_cost: 39,
+  qty: 1,
+  game_id: "123",
+  server_id: "456",
+};
+const result = (obj) => Response.json({ ok: true, ...obj });
 let mf = new Miniflare(
   require("miniflare").convertV4MiniflareOptions({
     cf: false,
@@ -76,6 +62,21 @@ let mf = new Miniflare(
           .map((n) => ({
             type: n.endsWith(".js") ? "ESModule" : "CompiledWasm",
             path: "out/" + n,
+            ...(n === "worker.js"
+              ? {
+                  contents:
+                    fs
+                      .readFileSync("out/" + n, "utf8")
+                      .replace(
+                        "async function ask(",
+                        "async function unusedAsk(",
+                      ) +
+                    "\nasync function ask(e,cmd){if(!cmd)return true;if(cmd!=='.mcgg 123 (456) 86')throw Error('cmd');return '==== Transaction Report ====\\nUID: 123 (456)\\nName: Test\\nOrder: 86 Diamonds\\nSN: TEST111\\nTime: noon\\nAmount: 39'}".replace(
+                      "Amount: 39",
+                      process.env.BAD_RECEIPT ? "Amount: 35" : "Amount: 39",
+                    ),
+                }
+              : {}),
           }))
           .sort((a, b) => b.type.localeCompare(a.type)),
         compatibilityDate: "2026-04-01",
@@ -88,27 +89,67 @@ let mf = new Miniflare(
           calls.push(m);
           if (r.url === gas) {
             assert.equal(b.secret, key);
-            if (b.action === "pricing_state") {
-              reads++;
-              await delay(200);
+            return result({
+              owner: "123",
+              version: "live1",
+              open: 0,
+              products: [[item.id, item.price, item.category, item.name]],
+            });
+          }
+          if (r.url === store) {
+            assert.equal(b.secret, env.STORE_SECRET);
+            switch (b.action) {
+              case "nv_health":
+                return result({ missing: [], folder: true });
+              case "pricing_state":
+                reads++;
+                return result({ products: [item] });
+              case "get_balance":
+                return result({ balance: ++balances });
+              case "final_issue":
+                return result({ token: "f".repeat(64) });
+              case "rk_quote":
+                assert.equal(b.session, "f".repeat(64));
+                return result({});
+              case "rk_result":
+                return result({ mode: "live", manualID: true });
+              case "rk_pay":
+                payments++;
+                stage = 1;
+                return result({
+                  order_id: "W1234567890123456",
+                  status: "rk_ready",
+                });
+              case "rk_next":
+                if (stage === 1) {
+                  stage = 2;
+                  return result({
+                    sale: {
+                      id: "W1234567890123456",
+                      item,
+                      cost: 39,
+                      uid: "123",
+                    },
+                  });
+                }
+                return result({});
+              case "rk_hold":
+                held++;
+                return result({});
+              case "rk_finish":
+                assert.equal(b.sn, "TEST111");
+                finished++;
+                return result({});
+              default:
+                throw Error(b.action);
             }
-            if (
-              ![
-                "cf_status",
-                "pricing_state",
-                "cf_checkout",
-                "get_balance",
-              ].includes(b.action) ||
-              b.step === "rk_pay"
-            )
-              throw Error("unplanned");
-            const result = route(b);
-            if (!result.ok) console.log(result.error);
-            return Response.json(result);
           }
           if (m === "sendMessage") sent.push(b);
           if (m === "setWebhook") assert.equal(b.url, domain + "/telegram");
-          return Response.json({ ok: true, result: { username: "demo_bot" } });
+          return Response.json({
+            ok: true,
+            result: { username: "Nuvoraa_bot" },
+          });
         },
       },
     ],
@@ -148,7 +189,9 @@ async function step(text, cb = false) {
 }
 (async () => {
   try {
-    assert.equal((await req("/install", {}, key)).status, 200);
+    assert.equal((await req("/install-live", {}, key)).status, 403);
+    const installed = await req("/install-live", {}, env.WAKE_SECRET);
+    assert.equal(await installed.text(), "LIVE_INSTALLED");
     assert.equal((await req("/telegram", {}, "bad")).status, 403);
     const shop = await step("/start");
     await req("/telegram", message(n, "/start"));
@@ -157,19 +200,25 @@ async function step(text, cb = false) {
     const cat = await step(shop, true),
       item = await step(cat, true);
     await step(item, true);
-    await step(await step("123 (456)"), true);
-    assert.match(sent.at(-1).text, /Preview/);
-    await step("/shop");
-    assert.equal(reads, 1);
-    await step("/refresh");
-    assert.equal(reads, 2);
-    await step("/balance");
-    await step("/balance");
-    assert.equal(balances, 2);
-    await step("/status");
-    await step("/rkcheck 123 456");
+    const pay = await step(await step("123 (456)"), true);
+    assert.match(pay, /^pay:/);
+    await step(pay, true);
+    await step(pay, true);
+    for (let i = 0; i < 80 && !held && !finished; i++) await delay(50);
+    if (process.env.BAD_RECEIPT) {
+      assert.equal(held, 1);
+      assert.equal(finished, 0);
+      assert.equal(payments, 1);
+      console.log("PASS malformed supplier report held without retry");
+      return;
+    }
+    assert.equal(held, 0);
+    assert.equal(payments, 1);
+    assert.equal(finished, 1);
+    assert.equal((await req("/pause-live", {}, env.WAKE_SECRET)).status, 200);
+    assert.equal((await req("/telegram", message(++n, "/start"))).status, 503);
     console.log(
-      "PASS runtime mock install/webhook, SQLite alarms, replay, menu, MCGG preview, missing Rikka",
+      "PASS install, authentication, replay, duplicate callback, MCGG delivery, pause",
     );
   } finally {
     await mf.dispose();

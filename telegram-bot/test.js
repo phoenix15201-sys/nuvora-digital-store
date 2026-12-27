@@ -59,6 +59,8 @@ const store = new Map(),
     OWNER_ID: "123",
     BOT_TOKEN: "test",
     SHOP_SECRET: "test",
+    STORE_SECRET: "demo",
+    STORE_URL: "https://script.google.com/macros/s/website/exec",
     GAS_URL: "https://script.google.com/macros/s/test/exec",
     LIVE: "YES",
   };
@@ -95,21 +97,6 @@ globalThis.fetch = async (u, o) => {
     return Response.json({ ok: true, nick: "demo", mode: "preview" });
   throw Error("unexpected payment request");
 };
-const enter = (text, cb = false) => user.handle({ id: "123", text, cb });
-const first = () =>
-  sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data;
-await enter("/start");
-await enter(first(), true);
-await enter(first(), true);
-await enter(first(), true);
-await enter("123 (456)");
-await enter(first(), true);
-assert.match(sent.at(-1).text, /Preview/);
-assert.equal(await user.ready(), false);
-await enter("/deposit");
-assert.match(sent.at(-1).text, /unavailable/);
-console.log("PASS Telegram preview, category, item, player, no payment");
-
 let hits = 0;
 globalThis.fetch = async () => {
   hits++;
