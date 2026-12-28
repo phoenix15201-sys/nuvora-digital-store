@@ -134,6 +134,91 @@ const send = (e, id, text, rows = []) =>
     ...(rows.length ? { reply_markup: { inline_keyboard: rows } } : {}),
   });
 const alert = (e, t) => send(e, owner(e), t).catch(() => {});
+// Telegram Direct Buy. Only internal BOX calls reach this ledger.
+// Each transition and its indexes commit together. No wallet or supplier calls.
+async function ledger(e,direct) {
+  const r=await post(e,"tg-direct-v1",{direct});
+  if(!r.ok) throw Error("directLedger");
+  return r.json();
+}
+function summary(o) {
+  return [o.oid+" • "+o.status, o.category+" / "+o.name, o.detail && "ID / Details: "+o.detail,
+    "Total: "+money(o.price), "Receipt: "+money(o.amount)+" • Ref ends "+o.suffix,
+    o.amount!==o.price?"⚠ Amount mismatch • reconcile first":"",o.warning||""].filter(Boolean).join("\n");
+}
+async function adminCard(e,to,o) {
+  const rows=o.status==="Pending"?[[btn("✅ Approve","da:"+o.oid),btn("❌ Reject","dr:"+o.oid)]]:
+    o.status==="Approved"?[[btn("Mark delivered","dd:"+o.oid)]]:
+    o.status==="Syncing"?[[btn("Retry Sheet sync","ds:"+o.oid)]]:[];
+  const caption=[summary(o),"Customer "+o.uid+(o.user?" @"+o.user:""),"Submitted "+o.at+" MMT",
+    "Check bank credit, full reference and prior deposits. Manual delivery only."].join("\n");
+  return bot(e,"sendPhoto",{chat_id:to,photo:o.photo,caption:caption.slice(0,1000),
+    reply_markup:{inline_keyboard:rows}});
+}
+async function directStore(s,e,q) {
+  const {uid,op,oid}=q;
+  const staff=allowed(e,uid);
+  if(op==="mine" || op==="queue"){
+    if(op==="queue"&&!staff)return {error:"Admin only"};
+    const list=await s.list({prefix:op==="mine"?"mine:"+uid+":":"open:",reverse:op==="mine",...(op==="queue"&&q.after?{startAfter:"open:"+q.after}:{}),limit:op==="mine"?8:6});
+    if(!list.size)return {jobs:[]};
+    const jobs=await s.get([...list.values()]);
+    return {jobs:[...list.values()].map(k=>jobs.get(k)).filter(Boolean)};
+  }
+  if(!/^D-[A-F0-9]{16}$/.test(oid))return {error:"Invalid order"};
+  const key="order:"+oid;
+  const result=await s.transaction(async tx=>{
+    let o=await tx.get(key);
+    if(op==="submit"){
+      if(o)return {error:"Already submitted. Check /orders."};
+      const x=q.data;
+      const proof="photo:"+x.unique;
+      if(await tx.get(proof))return {error:"Receipt already submitted. Contact /support. Do not pay again."};
+      const stamp=Date.now(), date=new Date(stamp+23400000).toISOString().slice(0,19).replace("T"," ");
+      const index=stamp+":"+oid;
+      const mark="ref:"+date.slice(0,10)+":"+x.suffix.slice(-4)+":"+x.amount;
+      const prev=await tx.get(mark);
+      o={...x,uid,oid,index,at:date,status:"Pending",warning:prev?"⚠ Similar reference and amount: "+prev:""};
+      await tx.put(proof,oid);
+      await tx.put(mark,oid);
+      await tx.put("open:"+index,key);
+      await tx.put("mine:"+uid+":"+index,key);
+      await tx.put(key,o);
+      return {o};
+    }
+    if(!staff||!o)return {error:"Order unavailable."};
+    if(op==="get")return {o};
+    if(uid===o.uid)return {error:"Self approval is blocked."};
+    if(op==="reject"&&o.status==="Pending") o.status="Rejected";
+    else if(op==="done"&&o.status==="Approved")o.status="Delivered";
+    else if(op==="approve"&&o.status==="Pending"){
+      if(o.amount!==o.price)return {error:"Amount mismatch. Reconcile with customer before proceeding."};
+      o.status="Syncing"; o.approvedBy=uid;
+    }else if(op==="sync"&&o.status==="Syncing"){
+      if(o.busy>Date.now())return {error:"Sync in progress. Check /directpending in 60 seconds."};
+    }else return {error:oid+" • "+o.status+" • No change."};
+    if(o.status==="Syncing")o.busy=Date.now()+60000;
+    else await tx.delete("open:"+o.index);
+    o.by=uid;
+    await tx.put(key,o);
+    return {o};
+  });
+  if(result.error||!["approve","sync"].includes(op))return result;
+  const o=result.o;
+  try{
+    const j=await api(e,"append_direct",{order_id:oid,order_date:o.at.slice(0,10),order_time:o.at.slice(11),
+      username:o.user,telegram_id:String(o.uid),product_item:o.category+" / "+o.name,game_id:o.detail,
+      receipt_amount:o.amount,order_amount:o.price,transaction_id:"TG-"+oid+"-"+o.suffix,
+      payment_method:"Telegram Direct • last "+o.suffix,status:"Paid"});
+    if(j.duplicate!==false && !(j.duplicate===true&&j.reason==="order_id"))throw Error("Direct write");
+  }catch{
+    return {error:oid+" • Sheet sync uncertain. Do not deliver or pay again. Check Orders sheet, then /directpending after 60s."};
+  }
+  o.status="Approved";
+  await s.put(key,o);
+  return {o};
+}
+
 export default {
   async scheduled(_, e) {
     if (e.LIVE === "YES") {
@@ -143,7 +228,7 @@ export default {
   },
   async fetch(r, e, ctx) {
     const path = new URL(r.url).pathname;
-    if (path === "/" && r.method === "GET") return resp("NUVORA Live 1.1.1");
+    if (path === "/" && r.method === "GET") return resp("NUVORA Live 1.2.0");
     if (r.method !== "POST") return resp("Missing", 404);
     if (["/install-live", "/pause-live", "/diagnose"].includes(path)) {
       if (!equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET))
@@ -225,6 +310,7 @@ export class Box {
   async fetch(r) {
     const d = await r.json(),
       s = this.s;
+    if(d.direct)return Response.json(await directStore(s,this.e,d.direct));
     if (d.inbox) {
       if (!(await s.get("enabled"))) return resp("Paused", 503);
       const queue = await api(this.e, "nv_queue");
@@ -613,6 +699,66 @@ export class Box {
       valid = st.exp > Date.now(),
       home = [btn("🏠 Home", "/start")];
     const shop = url(e) ? [[{ text: "🌐 Website", url: url(e) }]] : [];
+    const directButton=key=>e.PAYINFO?[[btn("💳 Direct Buy","direct:"+key)]]:[];
+    if(admin && (cmd==="/directpending"||cmd==="/directorder")){
+      const r=cmd==="/directpending"?await ledger(e,{op:"queue",uid:id,after:/^\d{13}:D-[A-F0-9]{16}$/.test(a)?a:null}):await ledger(e,{op:"get",uid:id,oid:a});
+      if(r.error)return say(r.error);
+      const jobs=r.jobs||[r.o];
+      for(const o of jobs.slice(0,5))await adminCard(e,id,o).catch(()=>say(summary(o)+"\nPhoto unavailable • verify manually"));
+      return say(jobs.length?"Open direct orders • /directorder D-…":"No open direct orders.",jobs.length>5?[[btn("Next ›","/directpending "+jobs[4].index)]]:[]);
+    }
+    if(admin && d.cb && /^d[ardscxn]:D-[A-F0-9]{16}$/.test(t)){
+      const [act,oid]=t.split(":");
+      if(["da","dr","dd"].includes(act)){
+        const r=await ledger(e,{op:"get",uid:id,oid});
+        if(r.error)return say(r.error);
+        if(r.o.uid===id)return say("Self approval is blocked.");
+        const [next,question]=({da:["dc","Bank credit and full reference verified? Approve payment only. Deliver manually."],
+          dr:["dx","Reject payment? This does not refund a transfer."],dd:["dn","Already delivered to this customer?"]})[act];
+        if(r.o.status!==(act==="dd"?"Approved":"Pending"))return say(summary(r.o)+"\nNo change.");
+        return say(summary(r.o)+"\n"+question,[[btn("Confirm "+({da:"approval",dr:"rejection",dd:"delivery"})[act],next+":"+oid),btn("Cancel","/cancel")]]);
+      }
+      const op=({dc:"approve",dx:"reject",ds:"sync",dn:"done"})[act];
+      const r=await ledger(e,{uid:id,op,oid});
+      if(r.error)return say(r.error);
+      const o=r.o;
+      const note=o.status==="Approved"?"Payment approved • awaiting manual delivery.":o.status==="Rejected"?"Payment rejected. Contact /support if paid. Do not pay again.":"✅ Delivered";
+      const notified=await send(e,o.uid,oid+" • "+o.name+"\n"+note).then(()=>true,()=>false);
+      return say(summary(o)+(notified?"":"\nCustomer notification failed. Contact customer.")+"\nCustomer "+o.uid+
+        (o.status==="Approved"?"\nDeliver manually once, then mark delivered.":""),
+        o.status==="Approved"?[[btn("Mark delivered","dd:"+oid)]]:[]);
+    }
+    if(valid && d.cb && ((["manual","choice"].includes(st.step)&&t==="direct:"+st.order)||
+        (st.step==="quote"&&t==="direct:"+st.token.slice(0,16)))){
+      if(!e.PAYINFO)return say("Payment details unavailable.",[home]);
+      const i=st.item;
+      const fresh=(await api(e,"pricing_state")).products.filter(x=>x.active&&x.id===i.id);
+      if(fresh.length!==1||fresh[0].price!==i.price||fresh[0].name!==i.name||fresh[0].category!==i.category)
+        return say("Price or package changed. Reopen /shop before payment.",[home]);
+      const detail=st.detail|| (i.game_id?i.game_id+" ("+i.server_id+")":"");
+      const oid="D-"+nonce().slice(0,16).toUpperCase();
+      await save({step:"directPhoto",oid,item:i,detail,exp:Date.now()+3600000});
+      return say(["🧾 Direct Buy • "+oid,i.category,i.name,detail,money(i.price),e.PAYINFO,
+        "ငွေလွှဲပြီး Receipt ကို Photo အဖြစ် ဒီ chat မှာ ပို့ပါ။",
+        "Send within 60 min. No wallet debit. Admin checks and delivers manually. If interrupted, contact /support. Never pay twice."].filter(Boolean).join("\n"),[[btn("Cancel","/cancel")]]);
+    }
+    if(valid&&!d.cb&&!nav&&!t.startsWith("/")&&st.step==="directPhoto"){
+      if(!d.photo?.file_id||!d.photo.file_unique_id)return say("Send the receipt as a Telegram photo, not a file.");
+      await save({...st,step:"directRef",photo:d.photo.file_id,unique:d.photo.file_unique_id});
+      return say("Transaction ID နောက်ဆုံး ၄/၅ လုံး | ငွေလွှဲပမာဏ (Ks)\nExample: 1234 | "+st.item.price);
+    }
+    if(valid&&!d.cb&&!nav&&!t.startsWith("/")&&st.step==="directRef"){
+      const m=t.match(/^(\d{4,5})\s*\|\s*([1-9]\d{0,9}|[1-9]\d{0,2}(?:,\d{3}){1,3})$/);
+      if(!m)return say("Use 4 or 5 digits | amount. Example: 1234 | "+st.item.price);
+      const r=await ledger(e,{op:"submit",uid:id,oid:st.oid,data:{name:st.item.name,category:st.item.category,
+        price:st.item.price,detail:st.detail,user:d.username,photo:st.photo,unique:st.unique,
+        suffix:m[1],amount:Number(m[2].replaceAll(",",""))}});
+      await reset();
+      if(r.error)return say(r.error,[home]);
+      const o=r.o;
+      await adminCard(e,owner(e),o).catch(()=>alert(e,"Direct Buy "+o.oid+" • /directpending"));
+      return say(o.oid+" • Pending admin review\n"+o.name+" • "+money(o.price)+"\n/orders • Do not pay again.",[home]);
+    }
     if (cmd === "/menu") {
       await reset();
       return bot(e, "sendMessage", {
@@ -650,10 +796,12 @@ export class Box {
         [home],
       );
     if (cmd === "/orders" || cmd === "/myorders") {
-      const j = await api(e, "get_my_orders", { telegram_id: id });
+      const recent=await ledger(e,{op:"mine",uid:id});
+      const direct=recent.jobs.map(o=>o.oid+" • "+o.name.slice(0,75)+" • "+money(o.price)+" • "+o.status).join("\n");
+      const j = await api(e, "get_my_orders", { telegram_id: id }).catch(()=>({orders:null}));
       return say(
-        "Wallet orders\n" +
-          (j.orders
+        (direct?"Direct Buy • latest 8\n"+direct+"\n\n":"")+"Wallet orders\n" +
+          (j.orders===null?"Unavailable":j.orders
             .map(
               (o) =>
                 o.order_id +
@@ -750,7 +898,7 @@ export class Box {
       }
       if (cmd === "/admin")
         return say(
-          "/status • /stock • /pricinginit RATE MARKUP • /webadminlogin • /pending • /weborders\n/approve DEP-ID or /reject DEP-ID\nOwner • /rkcheck GAME_ID ZONE • /setrate NUMBER • /setmarkup NUMBER • /setprice PRODUCT_ID PRICE • /setcoin PRODUCT_ID COST",
+          "/status • /stock • /pricinginit RATE MARKUP • /webadminlogin • /pending • /directpending • /weborders\n/approve DEP-ID or /reject DEP-ID\nOwner • /rkcheck GAME_ID ZONE • /setrate NUMBER • /setmarkup NUMBER • /setprice PRODUCT_ID PRICE • /setcoin PRODUCT_ID COST",
           [[btn("🔐 Admin login", "/webadminlogin")]],
         );
       if (cmd === "/status") {
@@ -992,7 +1140,7 @@ export class Box {
       const order = "WAL-"+nonce().slice(0,20).toUpperCase();
       await save({step:"manual",order,item,detail});
       return say([item.name,money(item.price),detail,"Admin delivery • Check details before paying."].filter(Boolean).join("\n"),
-        [[btn("Confirm wallet • "+money(item.price),"manual:"+order)],[btn("Deposit","/deposit"),btn("Cancel","/cancel")]]);
+        [...directButton(order),[btn("Confirm wallet • "+money(item.price),"manual:"+order)],[btn("Deposit","/deposit"),btn("Cancel","/cancel")]]);
     }
     if(valid && st.step==="details" && !d.cb && !t.startsWith("/")) {
       const kind=manualKind(st.item);
@@ -1076,10 +1224,15 @@ export class Box {
       );
       if (!m) return say("Use Game ID (Server ID)");
       const item = { ...st.item, game_id: m[1], server_id: m[2] || m[3] },
-        token = nonce() + nonce();
-      await reset();
+        order = "WAL-"+nonce().slice(0,20).toUpperCase();
+      await save({step:"choice",item,order});
+      return say([item.name,money(item.price),item.game_id+" ("+item.server_id+")","Choose payment • Direct Buy uses manual delivery."].join("\n"),
+        [...directButton(order),[btn("Buy with Balance","balance:"+order)],home]);
+    }
+    if(valid && d.cb && st.step==="choice" && t==="balance:"+st.order){
+      const item=st.item,token=nonce()+nonce();
       if (!(await info()).ready)
-        return say("Auto refill paused. No charge.", [home]);
+        return say("Auto refill paused. No charge.", [...directButton(st.order),home]);
       let login = await s.get("walletLogin");
       if (!login || login.exp < Date.now() + 200000) {
         const res = await api(e, "final_issue", {
@@ -1109,7 +1262,7 @@ export class Box {
           " • " +
           money(item.price) +
           "\n" +
-          t +
+          item.game_id+" ("+item.server_id+")" +
           "\nNo charge. Check after a few seconds.",
         [[btn("Check account", "check:" + token.slice(0, 16))], home],
       );
@@ -1134,7 +1287,7 @@ export class Box {
             j.nick || "MCGG • Verify IDs manually",
             ok ? "Review before paying" : "Checkout unavailable • No charge",
           ].join("\n"),
-          [...(ok ? [[btn("Confirm wallet", "pay:" + key)]] : []), home],
+          [...(ok ? [[btn("Confirm wallet", "pay:" + key)]] : []), ...directButton(key), home],
         );
       }
       if (t === "pay:" + key && st.confirm && (await info()).ready) {
