@@ -46,16 +46,16 @@ inner.append(old);
 document.body.classList.add('nv-active');
 let theme=base,session='',serial=0;
 function go(key){
- const home=key==='Home',wallet=['Wallet','Deposit'].includes(key);
+ const home=key==='Home',wallet=['Wallet','Deposit','Support'].includes(key);
  serial++;
  window.dispatchEvent(new Event('nv-close'));
  root.dataset.route=key;
  $('.nv-main').hidden=!home;inner.hidden=home;acc.hidden=!wallet;old.hidden=wallet||home;
  acc.replaceChildren();
  const category=cats.find(x=>x.dataset.category===key.toLowerCase());
- if(category)category.click();
+ if(category&&!wallet)category.click();
  if(key==='Orders')tools.children[1].click();
- if(wallet)account(key==='Deposit');
+ if(wallet)account(key==='Deposit',key==='Support');
  syncDock(wallet?'Wallet':key);
  window.scrollTo({top:0,behavior:'instant'});
  if(key==='Search')$('#catalogueQuery').focus();
@@ -74,10 +74,10 @@ root.addEventListener('click',e=>{
 window.addEventListener('popstate',navigate);
 window.addEventListener('nv-wallet',()=>visit('Wallet'));
 window.addEventListener('nv-pay',()=>visit('Deposit'));
-window.addEventListener('nv-help',()=>visit('Orders'));
+window.addEventListener('nv-help',()=>visit('Support'));
 async function call(action,extra={}){
  if(!api)throw Error('Store configuration unavailable.');
- const write=action==='nv_deposit_submit';
+ const write=action==='nv_deposit_submit'||action==='nv_wallet_buy';
  const abort=new AbortController();
  const timer=setTimeout(()=>abort.abort(),(write||action==='rk_pay'||action==='web_submit')?90000:20000);
  let j;
@@ -87,7 +87,7 @@ async function call(action,extra={}){
   j=await r.json();
   if(!j||typeof j.ok!=='boolean')throw Error();
  }catch(e){
-  const err=Error(write?'Deposit not confirmed. Check deposit history before sending again.':
+  const err=Error(action==='nv_wallet_buy'?'Check Wallet history before retrying.':write?'Deposit not confirmed. Check deposit history before sending again.':
    !navigator.onLine?'You’re offline. Check your connection.':abort.signal.aborted?'Connection timed out.':'Cannot reach the store.');
   err.uncertain=write;
   throw err;
@@ -96,8 +96,8 @@ async function call(action,extra={}){
  return j;
 }
 window.nvRkRequest=(action,payload)=>{
- if(!['rk_quote','rk_result','rk_pay','web_submit'].includes(action))throw Error('Unknown checkout');
- if(!session&&action!=='web_submit')throw Error('Open My wallet and sign in with Telegram first.');
+ if(!['final_balance','rk_quote','rk_result','rk_pay','nv_wallet_buy','web_submit'].includes(action))throw Error('Unknown checkout');
+ if(!session&&action!=='web_submit')throw Error('Open My wallet and sign in first.');
  return call(action,payload);
 };
 let sdkPromise;
@@ -113,12 +113,12 @@ function telegramSDK(){
  }).catch(e=>{sdkPromise=null;throw e});
  return sdkPromise
 }
-function account(deposit){
+function account(deposit,support=false){
  const id=serial;
- acc.innerHTML=`<h2>${deposit?'Deposit':'My wallet'}</h2>
- <div id="nv-login"><p>Use your Telegram account to access your NUVORA wallet.</p><button type="button" disabled>Continue with Telegram</button></div>
+ acc.innerHTML=`<h2>${support?'Customer support':deposit?'Deposit':'My wallet'}</h2>
+ <div id="nv-login"><p>Sign in to check your balance. To share a wallet, start with Google and choose Link Telegram wallet.</p><button type="button" disabled>Continue with Telegram</button><div id="nv-google" style="margin:14px auto;max-width:100%"></div></div>
  <div class="nv-switch"><button data-go="${deposit?'Wallet':'Deposit'}">${deposit?'Check balance':'＋ Deposit'}</button>
- <a href="https://t.me/Nuvoraa_bot" target="_blank" rel="noopener noreferrer">Open bot</a></div>
+ <button data-go="Orders">Order chat</button><button data-go="Support">Support</button></div>
  <p role="status" id="nv-status"></p><div id="nv-info"></div><button id="nv-out" hidden>Log out</button>`;
  const status=$('#nv-status'),info=$('#nv-info'),login=$('#nv-login'),logout=$('#nv-out');
  logout.onclick=()=>{call('final_logout').catch(()=>{});session='';go('Wallet')};
@@ -126,13 +126,83 @@ function account(deposit){
   login.querySelector('button').disabled=true;
   status.textContent='Checking account…';
   try{
+   if(support){
+    const refresh=async()=>{
+     const j=await call('nv_help_list');if(id!==serial)return;
+     history.replaceChildren();
+     for(const m of j.messages){const a=document.createElement('p');a.textContent=(m.sender==='admin'?'NUVORA':'You')+' · '+m.created+' — '+m.text;history.append(a)}
+    };
+    info.innerHTML='<div id="nv-log"></div><form><label>How can we help?<input required maxlength="1000" placeholder="Never share passwords or OTPs"></label><button>Send</button><button type="button">Refresh</button></form>';
+    const history=info.querySelector('#nv-log'),f=info.querySelector('form'),input=f.querySelector('input'),btn=f.querySelector('button');
+    await refresh();if(id!==serial)return;
+    login.hidden=true;logout.hidden=false;status.textContent="Messages stay in this account. Refresh to see replies.";
+    f.onsubmit=async ev=>{ev.preventDefault();if(btn.disabled)return;btn.disabled=true;try{await call('nv_help_send',{text:input.value});input.value='';await refresh()}catch(e){status.textContent=e.message}finally{btn.disabled=false}};
+    f.lastChild.onclick=()=>refresh().catch(e=>status.textContent=e.message);
+    return;
+   }
    const j=await call(deposit?'nv_deposit_info':'final_balance');
    if(id!==serial)return;
    if(!deposit && !(typeof j.balance==='number'||(typeof j.balance==='string'&&j.balance.trim())) )throw Error('Balance unavailable.');
    if(!deposit&&!Number.isFinite(Number(j.balance)))throw Error('Balance unavailable.');
    login.hidden=true;logout.hidden=false;
-   if(!deposit){status.textContent=Number(j.balance).toLocaleString()+' Ks';return}
-   if(!j.payment||!Array.isArray(j.history))throw Error('Deposit unavailable. Use Telegram → DEPOSIT.');
+   if(!deposit){status.textContent=Number(j.balance).toLocaleString()+' Ks';
+    info.innerHTML='<h3>Latest wallet orders</h3>';
+    const linkBox=document.createElement('section'),linkNote=document.createElement('p');
+    linkBox.style.cssText='border:1px solid #a78bfa66;border-radius:16px;padding:14px;margin:14px 0';
+    info.prepend(linkBox);
+    linkBox.append(linkNote);
+    const linkButton=document.createElement('button');linkButton.type='button';
+    const current=session;
+    const active=()=>serial===id&&current===session;
+    const restart=()=>{if(active()){session='';go('Wallet')}};
+    if(j.linked){
+      linkNote.textContent='Shared wallet · Telegram '+j.telegram_id+' · Google linked. Unlinking leaves all shared funds and orders with Telegram.';
+      linkButton.textContent='Unlink accounts';linkBox.append(linkButton);
+      linkButton.onclick=async()=>{
+        if(!active()||!confirm('Disconnect Google from this wallet? All shared funds stay with Telegram.'))return;
+        linkButton.disabled=true;
+        try{await call('nv_unlink',{confirm:true});restart()}catch(e){linkNote.textContent=e.message;linkButton.disabled=false}
+      };
+    }else if(j.provider==='google'){
+      linkNote.textContent='Google wallet · Optional linking uses your Telegram balance for both sign-ins. No transfers. Clear your Google balance and open orders first.';
+      linkButton.textContent='Link Telegram wallet';linkBox.append(linkButton);
+      linkButton.onclick=async()=>{
+        if(!active())return;
+        linkButton.disabled=true;
+        try{
+          const [cfg]=await Promise.all([call('nv_tg_challenge'),telegramSDK()]);
+          if(!active())return;
+          linkButton.disabled=false;linkButton.textContent='Verify Telegram';
+          linkButton.onclick=()=>{
+            if(!active()||linkButton.disabled)return;
+            linkButton.disabled=true;
+            linkNote.textContent='Confirm your own account in Telegram. Reopen Wallet if the window closes.';
+            window.Telegram.Login.auth({client_id:Number(cfg.client_id),scope:['profile'],nonce:cfg.nonce},async data=>{
+              if(!active())return;
+              let proof;
+              try{
+                if(!data?.id_token)throw Error('Cancelled. Reopen Wallet.');
+                proof=(await call('nv_tg_login',{nonce:cfg.nonce,id_token:data.id_token})).token;
+                if(!active()||!proof)return;
+                const a=await call('nv_link_preview',{telegram_session:proof});
+                if(!active())return;
+                if(!confirm('Link '+a.google+' to Telegram '+a.telegram+'? Both sign-ins will be able to spend this Telegram balance and see its history and support messages. Old Google history stays separate. Only link accounts you own.')){
+                  linkNote.textContent='Cancelled. Reopen Wallet to retry.';return
+                }
+                await call('nv_link_commit',{telegram_session:proof,expected:a.telegram,confirm:true});
+                if(active()){alert('Linked. Sign in again with Google or Telegram.');restart()}
+              }catch(e){if(active())linkNote.textContent=e.message+' Reopen Wallet or sign in again.'}
+              finally{if(proof)call('final_logout',{session:proof}).catch(()=>{})}
+            });
+          };
+        }catch(e){linkNote.textContent=e.message;linkButton.disabled=false}
+      };
+    }else linkNote.textContent='Telegram wallet · To link Google, log out and sign in with Google first.';
+    const history=await call('final_history');if(id!==serial)return;
+    for(const o of history.orders.slice().reverse()){const a=document.createElement('p');a.textContent=o.product_name+' · '+o.status+' · '+o.order_id;info.append(a)}
+    if(!history.orders.length)info.append('No wallet orders yet.');
+    return}
+   if(!j.payment||!Array.isArray(j.history))throw Error('Deposit unavailable. Contact support.');
    status.textContent=j.payment;
    info.innerHTML=`<form id="nv-proof"><label>Amount (Ks)<input required type="number" name="amount" min="1" max="999999999" step="1"></label><label>Transaction number · last 4 or 5 digits<input name="suffix" required inputmode="numeric" pattern="[0-9]{4,5}" maxlength="5"></label><label>Receipt · JPG or PNG up to 2 MB<input name="receipt" required type="file" accept="image/png,image/jpeg"></label><small>Sent to the store admin via Telegram. Your balance changes after approval.</small><button>Submit deposit</button><p role="status"></p></form><div id="nv-history"></div><button data-go="Deposit">Refresh status</button>`;
    const f=$('#nv-proof'),msg=f.querySelector('p'),btn=f.querySelector('button');
@@ -154,7 +224,7 @@ function account(deposit){
   }catch(err){
    if(id!==serial)return;
    if(/login expired|invalid login|unauthorized/i.test(err.message)){
-    session='';login.hidden=false;logout.hidden=true;prepare('Session expired. Please sign in again.');
+    session='';login.hidden=false;logout.hidden=true;prepare('Session expired. Please sign in again.');googleLogin();
    }else{
     status.textContent=err.message;const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=()=>go(deposit?'Deposit':'Wallet');info.replaceChildren(retry);
    }
@@ -168,13 +238,13 @@ function account(deposit){
   login.dataset.state='busy';status.textContent=note||'Requesting a secure sign-in…';
   try{
    const [c]=await Promise.all([call('nv_tg_challenge'),telegramSDK()]);
-   if(id!==serial)return;
+   if(id!==serial||session)return;
    if(!/^\d+$/.test(c.client_id)||!c.nonce)throw Error();
    config=c;expires=Date.now()+240000;
    login.dataset.state='ready';button.textContent='Continue with Telegram';
    status.textContent=note||'Ready to sign in.';
   }catch(err){
-   if(id!==serial)return;
+   if(id!==serial||session)return;
    login.dataset.state='failed';
    config=null;button.textContent='Retry connection';
    status.textContent=!navigator.onLine?'You’re offline. Reconnect and try again.':/timeout|timed out/i.test(err.message)?'Connection timed out. Try again or open the bot.':'Sign-in unavailable. Try again or open the bot.';
@@ -199,7 +269,30 @@ function account(deposit){
   };
   try{window.Telegram.Login.auth({client_id:Number(c.client_id),scope:['profile'],nonce:c.nonce},done)}catch{done(null)}
  };
- if(session){login.hidden=true;logout.hidden=false;load()}else prepare();
+ async function googleLogin(){
+  const host=login.querySelector('#nv-google');if(!host)return;
+  try{
+   const cfg=await call('nv_google_challenge');
+   if(id!==serial||session)return;
+   if(!window.google?.accounts?.id)await new Promise((resolve,reject)=>{
+    const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=resolve;s.onerror=reject;document.head.append(s);
+   });
+   if(id!==serial||session)return;
+   const gis=window.google.accounts.id;
+   gis.initialize({client_id:cfg.client_id,nonce:cfg.nonce,auto_select:false,callback:async data=>{
+    if(id!==serial||session)return;
+    ++attempt;button.disabled=true;status.textContent='Verifying Google account…';
+    try{
+     const j=await call('nv_google_login',{id_token:data.credential,nonce:cfg.nonce});
+     if(!/^[a-f0-9]{64}$/.test(j.token))throw Error();
+     if(id!==serial||session){call('final_logout',{session:j.token}).catch(()=>{});return}
+     session=j.token;login.hidden=true;load();
+    }catch{if(id===serial){button.disabled=false;status.textContent='Google login expired. Try again.';googleLogin()}}
+   }});
+   host.replaceChildren();gis.renderButton(host,{type:'standard',text:'continue_with',size:'large',theme:'outline'});
+  }catch{host.textContent='Google sign-in unavailable.'}
+ }
+ if(session){login.hidden=true;logout.hidden=false;load()}else{prepare();googleLogin()}
 }
 const syncDock=(()=>{
 // ARC-inspired dock for the NUVORA prototype. The visible reference snippets
