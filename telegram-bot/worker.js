@@ -77,7 +77,7 @@ async function api(e, action, args = {}) {
       !args.session
     )
       throw Error("checkout");
-    action = args.step;
+    action = args.step; args = {...args,fromWorker:true};
   }
   if (
     !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(
@@ -222,13 +222,12 @@ async function directStore(s,e,q) {
 export default {
   async scheduled(_, e) {
     if (e.LIVE === "YES") {
-      const queued = await post(e, "relay", { wake: true });
-      if (queued.ok) await post(e, "relay", { inbox: true });
+      await Promise.all([post(e,"relay",{wake:true}),post(e,"relay",{inbox:true})]);
     }
   },
   async fetch(r, e, ctx) {
     const path = new URL(r.url).pathname;
-    if (path === "/" && r.method === "GET") return resp("NUVORA Live 1.2.0");
+    if (path === "/" && r.method === "GET") return resp("NUVORA Live 1.2.1");
     if (r.method !== "POST") return resp("Missing", 404);
     if (["/install-live", "/pause-live", "/diagnose"].includes(path)) {
       if (!equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET))
@@ -314,20 +313,10 @@ export class Box {
     if (d.inbox) {
       if (!(await s.get("enabled"))) return resp("Paused", 503);
       const queue = await api(this.e, "nv_queue");
-      const ids = queue.orders.map((o) => o.id).slice(0, 10);
-      const tag = JSON.stringify(ids);
-      if (ids.length && tag !== (await s.get("inboxTag"))) {
-        await send(
-          this.e,
-          owner(this.e),
-          "Website • " +
-            queue.pending +
-            " pending\n" +
-            ids.join("\n") +
-            "\n/webadminlogin",
-        );
+      for(const id of (queue.push||[]).slice(0,3)){
+        try{await api(this.e,"nv_order_push",{id})}
+        catch{await alert(this.e,"Website notice failed • "+id+" • Check NV_ADMIN_ID, NV_BOT_TOKEN, receipt access and /weborders.")}
       }
-      await s.put("inboxTag", tag);
       for (const id of queue.unsent.slice(0, 2))
         await api(this.e, "nv_dispatch", { id });
       return resp();
@@ -787,7 +776,7 @@ export class Box {
       );
     }
     if (cmd === "/support")
-      return say(e.SUPPORT || "Contact store admin.", shop);
+      return say("🎧 NUVORA Support\nTelegram • @slimelll\nEmail • phoenix1522001@gmail.com\nPlease include your Order ID. Never send an OTP or password.",[[{text:"Message @slimelll",url:"https://t.me/slimelll"}],[{text:"Copy email",copy_text:{text:"phoenix1522001@gmail.com"}}],home]);
     if (cmd === "/myid") return say(id);
     if (cmd === "/balance")
       return say(
@@ -1036,13 +1025,49 @@ export class Box {
         }
         return say(j.deposits.length + " pending • showing first 5");
       }
-      if (cmd === "/weborders") {
-        const j = await api(e, "web_list");
-        return say(
-          "Review in website admin\n" +
-            j.orders.map((x) => x.id + " • " + money(x.total)).join("\n"),
-          shop,
-        );
+      if(cmd==="/weborders"){
+        const j=await api(e,"nv_web_inbox");
+        const all=[...j.pending.map(o=>({...o,label:"Receipt"})),...j.manual.map(o=>({...o,label:"Wallet paid"}))];
+        const n=/^\d{1,5}$/.test(a)?Number(a):0,part=all.slice(n,n+8);
+        const rows=part.map(o=>[btn(o.label+" • "+o.id,"wv:"+o.id)]);
+        if(n+8<all.length)rows.push([btn("Next ›","/weborders "+(n+8))]);
+        return say(["Web orders • "+j.pending.length+" pending receipts • "+j.manual.length+" paid for manual delivery",
+          ...part.map(o=>o.id+" • "+money(o.total)), "Tap to resend to the Telegram owner inbox."].join("\n"),rows);
+      }
+      if(d.cb&&/^wv:(W[A-F0-9]{16}|WEB-[A-F0-9]{32})$/.test(t)){
+        const j=await api(e,"nv_order_push",{id:t.slice(3),force:true});
+        return say(j.sent?"Sent to the configured Telegram admin.":"Closed or sending. If delivery failed, retry after 90 seconds.");
+      }
+      if(d.cb&&/^w[ar]:W[A-F0-9]{16}$/.test(t)){
+        const oid=t.slice(3),o=(await api(e,"web_list")).orders.find(x=>x.id===oid);
+        if(!o)return say("Already reviewed or unavailable. Check /weborders.");
+        const lines=[oid,money(o.total),"Ref ends "+o.suffix,...o.items.map(i=>i.name+" × "+i.qty+" "+(i.game_id||"")+" "+(i.server_id||""))];
+        if(t.startsWith("wr:"))return say([...lines,"Reject this order? No refund is sent."].join("\n"),[[btn("Confirm rejection","wx:"+oid),btn("Cancel","/cancel")]]);
+        await save({step:"webRef",oid,total:o.total,suffix:o.suffix,exp:Date.now()+300000});
+        return say([...lines,"Check bank credit. Send payment method | FULL reference. Example: KBZPay | ABC123456",
+          "Allowed: KBZPay, WavePay, UAB Pay, AYA Pay, CB Pay."].join("\n"),[[btn("Cancel","/cancel")]]);
+      }
+      if(valid&&st.step==="webRef"&&!d.cb&&!t.startsWith("/")&&!nav){
+        const m=t.match(/^(KBZPay|WavePay|UAB Pay|AYA Pay|CB Pay)\s*\|\s*([A-Za-z0-9-]{6,80})$/i);
+        if(!m||!m[2].endsWith(st.suffix))return say("Check method | full bank reference. It must end in "+st.suffix+".");
+        const method=["KBZPay","WavePay","UAB Pay","AYA Pay","CB Pay"].find(v=>v.toLowerCase()===m[1].toLowerCase());
+        const proof=nonce().slice(0,16);
+        await save({...st,method,reference:m[2].toUpperCase(),proof,step:"webConfirm"});
+        return say([st.oid,money(st.total),method+" • "+m[2],"Confirm bank credit? Eligible orders may start auto top-up."].join("\n"),
+          [[btn("Confirm payment","wc:"+proof),btn("Cancel","/cancel")]]);
+      }
+      if(d.cb&&(/^wx:W[A-F0-9]{16}$/.test(t)||/^wc:[a-f0-9]{16}$/.test(t))){
+        const approve=t.startsWith("wc:");
+        if(approve&&(!valid||st.step!=="webConfirm"||t!=="wc:"+st.proof))return say("Confirmation expired. Check /weborders.");
+        const oid=approve?st.oid:t.slice(3);
+        await reset();
+        let j;
+        try{
+          j=await api(e,"web_review",{id:oid,status:approve?"approved":"rejected",admin:id,
+             ...(approve?{method:st.method,reference:st.reference}:{})});
+        }catch{return say(oid+" • Decision not confirmed. Check /weborders and the website admin before retrying. Verify the full reference.");}
+        if(j.auto)await relay({wake:true}).catch(()=>{});
+        return say(oid+" • "+j.status+(j.auto?" • Automatic queue. Do not deliver manually.":approve?" • Complete delivery in website admin.":""));
       }
       if (
         ["/approve", "/reject"].includes(cmd) &&
