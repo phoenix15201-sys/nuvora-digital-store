@@ -1,5 +1,18 @@
 import { ask } from "./supplier.js";
 import { command, nick, verify } from "./rules.js";
+const mlRank = c => {
+  const x = c.normalize("NFKC").replace(/^[^a-z0-9]+/i,"").trim();
+  return [/^normal dia(?:mond)?s?$/i,/^double dia(?:mond)?s?$/i,
+    /^(?:myanmar|mm) server/i,/^special bundles?$/i,/^philippines diamonds?$/i].findIndex(r=>r.test(x));
+};
+const manualKind = item => {
+  const c = item.category.normalize("NFKC");
+  if (/fashion/i.test(c) || String(item.id).startsWith("fashion-")) return "fashion";
+  if (mlRank(c)>=0 || /mobile legends|mlbb|mcgg|magic chess|sword of justice/i.test(c)) return "zone";
+  if (/pubg|free fire|valorant|roblox/i.test(c)) return "player";
+  if(item.premium || /premium|discord|spotify|youtube|chatgpt|gemini|cursor|claude|subscription|netflix|canva|capcut/i.test(c)) return "digital";
+  return "other";
+};
 const replyRows = [
   ["🛍 SHOP"],
   ["💳 MY BALANCE", "💰 DEPOSIT"],
@@ -82,6 +95,7 @@ async function api(e, action, args = {}) {
   const j = await r.json().catch(() => {
     throw Error("GAS_RESPONSE");
   });
+  if (r.ok && action === "wallet_purchase" && j?.insufficient === true) return j;
   if (!r.ok || !j?.ok) {
     const msg = String(j?.error || "");
     if (/unauthorized/i.test(msg))
@@ -129,7 +143,7 @@ export default {
   },
   async fetch(r, e, ctx) {
     const path = new URL(r.url).pathname;
-    if (path === "/" && r.method === "GET") return resp("NUVORA Live 1.0.2");
+    if (path === "/" && r.method === "GET") return resp("NUVORA Live 1.1.1");
     if (r.method !== "POST") return resp("Missing", 404);
     if (["/install-live", "/pause-live", "/diagnose"].includes(path)) {
       if (!equal(r.headers.get("x-nuvora-key"), e.WAKE_SECRET))
@@ -280,7 +294,9 @@ export class Box {
                     (p) =>
                       p.active && Number.isSafeInteger(p.price) && p.price > 0,
                   )
-                  .map(({ id, name, category, price }) => ({
+                  .map(({ id, name, category, price, group, coin_cost }) => ({
+                    ...(coin_cost === null || coin_cost <= 0 ? { manual: true } : {}),
+                    ...(group === "Premium Item" ? { premium: true } : {}),
                     id,
                     name,
                     category,
@@ -540,7 +556,7 @@ export class Box {
           j.id +
           " • Check Rikka history first. Do not resend.",
       );
-      if (j.uid)
+      if (/^[1-9]\d*$/.test(j.uid))
         await send(
           e,
           j.uid,
@@ -550,7 +566,7 @@ export class Box {
     }
     await s.delete("block");
     await s.setAlarm(Date.now() + 300);
-    if (j.uid)
+    if (/^[1-9]\d*$/.test(j.uid))
       await send(
         e,
         j.uid,
@@ -618,7 +634,7 @@ export class Box {
         [
           [btn("🛍 Shop", "/shop"), btn("💳 Balance", "/balance")],
           [btn("📥 Deposit", "/deposit"), btn("📦 Orders", "/orders")],
-          [btn("🔑 Web login", "/weblogin"), btn("Support", "/support")],
+          [btn("🎧 Support", "/support")],
           ...shop,
           ...(admin ? [[btn("Admin", "/admin")]] : []),
         ],
@@ -661,6 +677,19 @@ export class Box {
         role: cmd === "/weblogin" ? "customer" : "admin",
       });
       if (!/^[a-f0-9]{64}$/.test(j.token)) throw Error("login");
+      if (cmd === "/webadminlogin" && admin) {
+        return bot(e, "sendMessage", {
+          chat_id: id,
+          text: "🔐 NUVORA • Admin login\nCopy the code and paste it into Website → Admin → Telegram admin code.\nValid for up to 30 minutes. Do not share.",
+          protect_content: true,
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "📋 Copy Admin Code", copy_text: { text: j.token } }],
+              ...shop,
+            ],
+          },
+        });
+      }
       if (cmd === "/weblogin")
         await s.put("walletLogin", {
           session: j.token,
@@ -722,6 +751,7 @@ export class Box {
       if (cmd === "/admin")
         return say(
           "/status • /stock • /pricinginit RATE MARKUP • /webadminlogin • /pending • /weborders\n/approve DEP-ID or /reject DEP-ID\nOwner • /rkcheck GAME_ID ZONE • /setrate NUMBER • /setmarkup NUMBER • /setprice PRODUCT_ID PRICE • /setcoin PRODUCT_ID COST",
+          [[btn("🔐 Admin login", "/webadminlogin")]],
         );
       if (cmd === "/status") {
         const j = await api(e, "nv_health"),
@@ -950,6 +980,39 @@ export class Box {
       await alert(e, j.deposit_id + " • " + money(st.amount) + " • /pending");
       return;
     }
+    if (admin && d.cb && /^deliver:WAL-[A-F0-9]{20}$/.test(t)) {
+      const order = t.slice(8);
+      const j = await api(e,"wallet_mark_delivered",{wallet_order_id:order});
+      await say(order+" • "+j.status);
+      if (!j.already_processed && /^[1-9]\d*$/.test(j.telegram_id))
+        await send(e,j.telegram_id,"✅ Delivered • "+order).catch(()=>{});
+      return;
+    }
+    async function review(item, detail="") {
+      const order = "WAL-"+nonce().slice(0,20).toUpperCase();
+      await save({step:"manual",order,item,detail});
+      return say([item.name,money(item.price),detail,"Admin delivery • Check details before paying."].filter(Boolean).join("\n"),
+        [[btn("Confirm wallet • "+money(item.price),"manual:"+order)],[btn("Deposit","/deposit"),btn("Cancel","/cancel")]]);
+    }
+    if(valid && st.step==="details" && !d.cb && !t.startsWith("/")) {
+      const kind=manualKind(st.item);
+      if(!t || t.length>180 || /^[=+@-]/.test(t) || /[\x00-\x1f]/.test(t))return say("Send one line, up to 180 characters. No passwords or OTPs.",[home]);
+      if(kind==="zone" && !/^\d{1,32}(?:\s+\d{1,32}|\s*\(\d{1,32}\))$/.test(t))return say("Enter Game ID (Server ID)",[home]);
+      if(/pubg/i.test(st.item.category) && !/^\d{1,32}$/.test(t))return say("Enter numeric Player ID",[home]);
+      return review(st.item,t);
+    }
+    if(valid && st.step==="manual" && d.cb && t==="manual:"+st.order) {
+      await reset();
+      const i=st.item;
+      const j=await api(e,"wallet_purchase",{telegram_id:id,username:d.username||"",wallet_order_id:st.order,
+        category:i.category,product_name:i.name,game_id:st.detail,amount:i.price});
+      if(j.insufficient)return say("Insufficient balance • Need "+money(j.shortage)+" more. No charge.",[[btn("Deposit","/deposit")],home]);
+      if(j.order_id!==st.order)throw Error("wallet_purchase");
+      const summary=[st.order,i.category,i.name,money(i.price),st.detail].filter(Boolean).join("\n");
+      if(!j.duplicate) await send(e,owner(e),summary+"\nCustomer "+id+(d.username?" @"+d.username:"")+"\nPaid • Deliver before marking complete.",
+        [[btn("Mark delivered","deliver:"+st.order)],[{text:"Contact customer",url:"tg://user?id="+id}]]).catch(()=>send(e,owner(e),summary+"\nCustomer "+id,[[btn("Mark delivered","deliver:"+st.order)]]).catch(()=>{}));
+      return say(summary+"\nPaid • Check /orders for status.\nRemaining: "+money(j.balance_after),[[btn("Orders","/orders")],home]);
+    }
     if (cmd === "/shop" || cmd === "/prices" || (cmd === "/refresh" && admin)) {
       const r = await post(e, "public-catalog", {
         catalog: true,
@@ -958,41 +1021,44 @@ export class Box {
       if (!r.ok) throw Error("CATALOG");
       const items = await r.json();
       if (!items.length) return say("No active products. Check Sheet.", [home]);
-      const cats = [...new Set(items.map((i) => i.category))],
-        key = nonce().slice(0, 10);
-      await save({ key, items, cats });
-      return say(
-        "NUVORA • Categories",
-        cats
-          .slice(0, 85)
-          .map((c, k) => [btn(c, "cat:" + key + ":" + k)])
-          .concat(shop, [home]),
-      );
+      const cats = [...new Set(items.map(i=>i.category))];
+      const key = nonce().slice(0,10);
+      await save({key,items,cats});
+      return this.handle({...d,cb:true,text:"root:"+key+":0"});
     }
     if (d.cb && valid && st.items) {
-      const [op, key, k] = t.split(":");
-      if (key === st.key && op === "cat" && st.cats[k])
-        return say(
-          st.cats[k],
-          st.items
-            .map((i, n) =>
-              i.category === st.cats[k]
-                ? [btn(i.name + " • " + money(i.price), "buy:" + key + ":" + n)]
-                : null,
-            )
-            .filter(Boolean)
-            .slice(0, 90)
-            .concat([[btn("↩ Categories", "/shop")]]),
-        );
+      const [op,key,k,pos="0"]=t.split(":");
+      const ml=st.cats.map((c,n)=>({c,n,r:mlRank(c)})).filter(x=>x.r>=0).sort((a,b)=>a.r-b.r);
+      const page=(title,rows,base,offset,back)=>{
+        const n=Number(offset)||0,part=rows.slice(n,n+30),arrows=[];
+        if(n>0)arrows.push(btn("‹ Prev",base+(n-30)));
+        if(n+30<rows.length)arrows.push(btn("Next ›",base+(n+30)));
+        return say(title,part.concat(arrows.length?[arrows]:[],back));
+      };
+      if(key===st.key && op==="root"){
+        const rows=st.cats.flatMap((c,n)=>mlRank(c)>=0?[]:[[btn(c,"cat:"+key+":"+n)]]);
+        if(ml.length)rows.unshift([btn("🎮 Mobile Legends","ml:"+key+":0")]);
+        return page("NUVORA • Categories",rows,"root:"+key+":",k,shop.concat([home]));
+      }
+      if(key===st.key && op==="ml")return say("🎮 Mobile Legends",ml.map(x=>[btn(x.c,"cat:"+key+":"+x.n)]).concat([[btn("↩ Categories","/shop")]]));
+      if(key===st.key && op==="cat" && st.cats[k]){
+        const rows=st.items.flatMap((i,n)=>i.category===st.cats[k]?[[btn(i.name+" • "+money(i.price),"buy:"+key+":"+n)]]:[]);
+        return page(st.cats[k],rows,"cat:"+key+":"+k+":",pos,mlRank(st.cats[k])>=0?[[btn("↩ Mobile Legends","ml:"+key+":0")]]:[[btn("↩ Categories","/shop")]]);
+      }
       if (key === st.key && op === "buy" && st.items[k]) {
         const item = { ...st.items[k], qty: 1 };
         try {
+          if(item.manual)throw Error("Manual fulfillment");
           command({ ...item, game_id: "1", server_id: "1" });
         } catch {
-          return say(
-            item.name + " • " + money(item.price) + "\nContinue on website.",
-            shop.concat([home]),
-          );
+          const kind=manualKind(item);
+          if(kind==="digital")return review(item);
+          await save({step:"details",item});
+          return say(item.name+" • "+money(item.price)+"\n"+({
+            zone:"Enter Game ID (Server ID)", player:"Enter Player ID",
+            fashion:"Confirm stock, size and delivery fee with support first. Enter recipient, phone and delivery address in one line.",
+            other:"Enter order details or type Skip. Never send a password or OTP."
+          })[kind],[home]);
         }
         await save({ step: "ids", item });
         return say(
