@@ -273,9 +273,22 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:return self.reply(400,{"ok":False,"error":"Invalid state"})
         return self.reply(404,{"ok":False})
 
-if __name__=="__main__":
+if __name__ == "__main__":
     os.umask(0o077)
-    if not re.fullmatch(r"[a-f0-9]{64}",TOKEN):raise SystemExit("Set NV_RAIL_KEY (64 hex)")
-    if LIVE and MAX_COIN<=0:raise SystemExit("Set MAX_COIN_PER_ORDER")
-    threading.Thread(target=worker,daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","8080"))),Handler).serve_forever()
+    if not re.fullmatch(r"[a-f0-9]{64}", TOKEN):
+        raise SystemExit("Set NV_RAIL_KEY (64 hex)")
+    if LIVE and MAX_COIN <= 0:
+        raise SystemExit("Set MAX_COIN_PER_ORDER")
+
+    raw_cookies = os.getenv("SMILE_COOKIES", "").strip()
+    if raw_cookies and not SESSION.is_file():
+        try:
+            c_list = json.loads(raw_cookies)
+            state = clean_state({"cookies": c_list, "origins": []})
+            write_state(state)
+            print("Loaded SMILE_COOKIES into session file", flush=True)
+        except Exception as e:
+            print("Cookie load error:", e, flush=True)
+
+    threading.Thread(target=worker, daemon=True).start()
+    ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
