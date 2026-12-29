@@ -151,7 +151,7 @@ async function adminCard(e,to,o) {
     o.status==="Approved"?[[btn("Mark delivered","dd:"+o.oid)]]:
     o.status==="Syncing"?[[btn("Retry Sheet sync","ds:"+o.oid)]]:[];
   const caption=[summary(o),"Customer "+o.uid+(o.user?" @"+o.user:""),"Submitted "+o.at+" MMT",
-    "Check bank credit, full reference and prior deposits. Manual delivery only."].join("\n");
+    "Check bank credit, full reference and prior deposits. Smile.One routing applies only to eligible approved orders."].join("\n");
   return bot(e,"sendPhoto",{chat_id:to,photo:o.photo,caption:caption.slice(0,1000),
     reply_markup:{inline_keyboard:rows}});
 }
@@ -163,7 +163,10 @@ async function directStore(s,e,q) {
     const list=await s.list({prefix:op==="mine"?"mine:"+uid+":":"open:",reverse:op==="mine",...(op==="queue"&&q.after?{startAfter:"open:"+q.after}:{}),limit:op==="mine"?8:6});
     if(!list.size)return {jobs:[]};
     const jobs=await s.get([...list.values()]);
-    return {jobs:[...list.values()].map(k=>jobs.get(k)).filter(Boolean)};
+    const found=[...list.values()].map(k=>jobs.get(k)).filter(Boolean);
+    const auto=found.filter(o=>o.status==="AutoQueued");
+    if(auto.length){try{const r=await api(e,"nv_rail_direct_status",{ids:auto.map(o=>o.oid)});for(const o of auto){if(r.states[o.oid]==="delivered")o.status="Delivered";else if(r.states[o.oid]==="rk_smile_review")o.status="AutoReview";}}catch{}}
+    return {jobs:found};
   }
   if(!/^D-[A-F0-9]{16}$/.test(oid))return {error:"Invalid order"};
   const key="order:"+oid;
@@ -214,7 +217,10 @@ async function directStore(s,e,q) {
   }catch{
     return {error:oid+" • Sheet sync uncertain. Do not deliver or pay again. Check Orders sheet, then /directpending after 60s."};
   }
-  o.status="Approved";
+  try{
+    if(o.item){const result=await api(e,"nv_rail_direct",{id:oid,uid:o.uid,item:o.item});o.status=result.queued?"AutoQueued":"Approved";}
+    else o.status="Approved";
+  }catch{return {error:oid+" • Payment recorded. Supplier queue uncertain. Use Retry Sheet sync; do not deliver or charge again."};}
   await s.put(key,o);
   return {o};
 }
@@ -689,6 +695,7 @@ export class Box {
       home = [btn("🏠 Home", "/start")];
     const shop = url(e) ? [[{ text: "🌐 Website", url: url(e) }]] : [];
     const directButton=key=>e.PAYINFO?[[btn("💳 Direct Buy","direct:"+key)]]:[];
+    if(admin && cmd==="/smilewake"){const r=await api(e,"nv_rail_wake");return say(r.wake?"Smile runner accepted wake.":"Check Railway mode, URL, key and logs.");}
     if(admin && (cmd==="/directpending"||cmd==="/directorder")){
       const r=cmd==="/directpending"?await ledger(e,{op:"queue",uid:id,after:/^\d{13}:D-[A-F0-9]{16}$/.test(a)?a:null}):await ledger(e,{op:"get",uid:id,oid:a});
       if(r.error)return say(r.error);
@@ -702,7 +709,7 @@ export class Box {
         const r=await ledger(e,{op:"get",uid:id,oid});
         if(r.error)return say(r.error);
         if(r.o.uid===id)return say("Self approval is blocked.");
-        const [next,question]=({da:["dc","Bank credit and full reference verified? Approve payment only. Deliver manually."],
+        const [next,question]=({da:["dc","Bank credit and full reference verified? Approve payment. Eligible Smile.One orders will be queued automatically."],
           dr:["dx","Reject payment? This does not refund a transfer."],dd:["dn","Already delivered to this customer?"]})[act];
         if(r.o.status!==(act==="dd"?"Approved":"Pending"))return say(summary(r.o)+"\nNo change.");
         return say(summary(r.o)+"\n"+question,[[btn("Confirm "+({da:"approval",dr:"rejection",dd:"delivery"})[act],next+":"+oid),btn("Cancel","/cancel")]]);
@@ -711,7 +718,7 @@ export class Box {
       const r=await ledger(e,{uid:id,op,oid});
       if(r.error)return say(r.error);
       const o=r.o;
-      const note=o.status==="Approved"?"Payment approved • awaiting manual delivery.":o.status==="Rejected"?"Payment rejected. Contact /support if paid. Do not pay again.":"✅ Delivered";
+      const note=o.status==="AutoQueued"?"Payment approved • Smile.One queue. Do not pay again.":o.status==="Approved"?"Payment approved • awaiting manual delivery.":o.status==="Rejected"?"Payment rejected. Contact /support if paid. Do not pay again.":"✅ Delivered";
       const notified=await send(e,o.uid,oid+" • "+o.name+"\n"+note).then(()=>true,()=>false);
       return say(summary(o)+(notified?"":"\nCustomer notification failed. Contact customer.")+"\nCustomer "+o.uid+
         (o.status==="Approved"?"\nDeliver manually once, then mark delivered.":""),
@@ -729,7 +736,7 @@ export class Box {
       await save({step:"directPhoto",oid,item:i,detail,exp:Date.now()+3600000});
       return say(["🧾 Direct Buy • "+oid,i.category,i.name,detail,money(i.price),e.PAYINFO,
         "ငွေလွှဲပြီး Receipt ကို Photo အဖြစ် ဒီ chat မှာ ပို့ပါ။",
-        "Send within 60 min. No wallet debit. Admin checks and delivers manually. If interrupted, contact /support. Never pay twice."].filter(Boolean).join("\n"),[[btn("Cancel","/cancel")]]);
+        "Send within 60 min. No wallet debit. Admin checks receipt before fulfillment. If interrupted, contact /support. Never pay twice."].filter(Boolean).join("\n"),[[btn("Cancel","/cancel")]]);
     }
     if(valid&&!d.cb&&!nav&&!t.startsWith("/")&&st.step==="directPhoto"){
       if(!d.photo?.file_id||!d.photo.file_unique_id)return say("Send the receipt as a Telegram photo, not a file.");
@@ -740,7 +747,7 @@ export class Box {
       const m=t.match(/^(\d{4,5})\s*\|\s*([1-9]\d{0,9}|[1-9]\d{0,2}(?:,\d{3}){1,3})$/);
       if(!m)return say("Use 4 or 5 digits | amount. Example: 1234 | "+st.item.price);
       const r=await ledger(e,{op:"submit",uid:id,oid:st.oid,data:{name:st.item.name,category:st.item.category,
-        price:st.item.price,detail:st.detail,user:d.username,photo:st.photo,unique:st.unique,
+        price:st.item.price,item:st.item,detail:st.detail,user:d.username,photo:st.photo,unique:st.unique,
         suffix:m[1],amount:Number(m[2].replaceAll(",",""))}});
       await reset();
       if(r.error)return say(r.error,[home]);
@@ -1251,13 +1258,12 @@ export class Box {
       const item = { ...st.item, game_id: m[1], server_id: m[2] || m[3] },
         order = "WAL-"+nonce().slice(0,20).toUpperCase();
       await save({step:"choice",item,order});
-      return say([item.name,money(item.price),item.game_id+" ("+item.server_id+")","Choose payment • Direct Buy uses manual delivery."].join("\n"),
+      return say([item.name,money(item.price),item.game_id+" ("+item.server_id+")","Choose payment."].join("\n"),
         [...directButton(order),[btn("Buy with Balance","balance:"+order)],home]);
     }
     if(valid && d.cb && st.step==="choice" && t==="balance:"+st.order){
       const item=st.item,token=nonce()+nonce();
-      if (!(await info()).ready)
-        return say("Auto refill paused. No charge.", [...directButton(st.order),home]);
+
       let login = await s.get("walletLogin");
       if (!login || login.exp < Date.now() + 200000) {
         const res = await api(e, "final_issue", {
@@ -1268,15 +1274,17 @@ export class Box {
         await s.put("walletLogin", login);
       }
       const x = { telegram_id: id, token, session: login.session };
+      let quote;
       try {
-        await api(e, "cf_checkout", { ...x, step: "rk_quote", item });
+        quote=await api(e, "cf_checkout", { ...x, step: "rk_quote", item });
       } catch (error) {
         if (error.message === "EXPIRED") await s.delete("walletLogin");
         throw error;
       }
-      await relay({ wake: true });
+      if(!quote.smile)await relay({ wake: true });
       await save({
         step: "quote",
+        smile:!!quote.smile,
         item,
         token,
         session: login.session,
@@ -1296,13 +1304,13 @@ export class Box {
       const key = st.token.slice(0, 16),
         x = { telegram_id: id, token: st.token, session: st.session };
       if (t === "check:" + key) {
-        await relay({ wake: true });
+        if(!st.smile)await relay({ wake: true });
         const j = await api(e, "cf_checkout", { ...x, step: "rk_result" });
         if (j.failed)
           return say("Account verification failed. No charge.", [home]);
         if (!j.nick && !j.manualID)
           return say("Still checking…", [[btn("Check", "check:" + key)], home]);
-        const ok = j.mode === "live" && (await info()).ready;
+        const ok = j.mode === "live" && (j.smile||(await info()).ready);
         await save({ ...st, confirm: ok });
         return say(
           [
@@ -1315,14 +1323,14 @@ export class Box {
           [...(ok ? [[btn("Confirm wallet", "pay:" + key)]] : []), ...directButton(key), home],
         );
       }
-      if (t === "pay:" + key && st.confirm && (await info()).ready) {
+      if (t === "pay:" + key && st.confirm && (st.smile||(await info()).ready)) {
         await reset();
         const j = await api(e, "cf_checkout", {
           ...x,
           step: "rk_pay",
           confirm: true,
         });
-        await relay({ wake: true });
+        if(!st.smile)await relay({ wake: true });
         return say(
           j.order_id +
             " • " +
