@@ -25,14 +25,12 @@ const groups=[['games','Games','MLBB, PUBG, Valorant'],['premium','Premium','Dis
 function menu(root){
  root.className='nv-screen';
  root.innerHTML=`<div class="nv-box">
- <header><button data-go="Home" class="word"><span>✦</span> NUVORA</button>
- <nav>${['Home','Orders','Wallet','Support'].map(k=>'<button data-go="'+k+'">'+icon(k)+k+'</button>').join('')}</nav>
- <button data-go="Shop" aria-label="Shop and account menu">${icon('Shop')}</button></header>
+ <header><div class="word"><span>✦</span> NUVORA</div>
+ <nav></nav><button type="button" class="nv-back" hidden>‹ Back</button></header>
  <div class="nv-main"><div class="nv-welcome"><div class="nv-title"></div>
- <button data-go="Search">${icon('Search')}Search games, apps and more</button>
- <div class="nv-money"><button data-go="Wallet">${icon('Wallet')} My wallet ›</button><button data-go="Deposit">＋ Deposit</button></div></div>
+ <p class="nv-tag">Game top-ups, premium apps and more. Choose a category to get started.</p></div>
  <div class="nv-list"><h2>Shop by category</h2>${groups.map(([k,name,desc],i)=>'<button class="nv-row" data-go="'+k+'"><i style="--pos:'+['42.1','55.8','69.6','83.2'][i]+'%"></i><b>'+name+'<small>'+desc+'</small></b><span>›</span></button>').join('')}</div></div>
- <div class="nv-inner" hidden><button data-go="Home" class="nv-back">‹ Back to home</button><div id="nv-account" hidden></div></div></div>`;
+ <div class="nv-inner" hidden><div id="nv-account" hidden></div></div></div>`;
  render(root,base);
 }
 if($('#nv-preview')){menu($('#nv-preview'));window.nvPreview=t=>render($('#nv-preview'),t,true);return}
@@ -46,7 +44,12 @@ inner.append(old);
 document.body.classList.add('nv-active');
 let theme=base,session='',serial=0;
 function go(key){
- const home=key==='Home',wallet=['Wallet','Deposit','Support'].includes(key);
+ if(key==='Shop')key='Home';
+ const back=root.querySelector('.nv-back');
+ back.hidden=!['games','premium','bundle','fashion','Chat','OrderChat','Deposit'].includes(key);
+ back.dataset.go=key==='Chat'||key==='OrderChat'?'Support':key==='Deposit'?'Wallet':'Home';
+ back.textContent=back.dataset.go==='Home'?'‹ Categories':'‹ '+back.dataset.go;
+ const home=key==='Home',wallet=['Wallet','Deposit','Support','Chat'].includes(key);
  serial++;
  window.dispatchEvent(new Event('nv-close'));
  root.dataset.route=key;
@@ -54,16 +57,17 @@ function go(key){
  acc.replaceChildren();
  const category=cats.find(x=>x.dataset.category===key.toLowerCase());
  if(category&&!wallet)category.click();
- if(key==='Orders')tools.children[1].click();
- if(key==='Support')publicSupport();else if(wallet)account(key==='Deposit');
- syncDock(key==='Deposit'?'Wallet':key);
+ if(key==='Orders'||key==='OrderChat')window.dispatchEvent(new CustomEvent('nv-track',{detail:key==='OrderChat'}));
+ if(key==='Admin')tools.querySelector('[data-admin]').click();
+ if(key==='Support')publicSupport();else if(wallet)account(key==='Deposit',key==='Chat');
+ syncDock(key==='Deposit'?'Wallet':['Chat','OrderChat'].includes(key)?'Support':key);
  window.scrollTo({top:0,behavior:'instant'});
  if(key==='Search')$('#catalogueQuery').focus();
 }
 function visit(k){if(location.hash!=='#'+k)history.pushState(null,'','#'+k);go(k)}
 function navigate(){
  const k=location.hash.slice(1);
- go(['Home','Orders','Wallet','Deposit','Support','Search','Shop',...groups.map(g=>g[0])].includes(k)?k:({menu:'Shop',orders:'Orders',footer:'Support'}[k]||'Home'));
+ go(['Home','Orders','Wallet','Deposit','Support','Search','Shop','Chat','OrderChat','Admin',...groups.map(g=>g[0])].includes(k)?k:({menu:'Home',orders:'Orders',support:'Support',admin:'Admin',footer:'Support'}[k]||'Home'));
 }
 root.addEventListener('click',e=>{
  const k=e.target.closest('[data-go]')?.dataset.go;
@@ -115,34 +119,70 @@ function telegramSDK(){
  return sdkPromise
 }
 function publicSupport(){
- acc.innerHTML=`<section style="padding:18px;max-width:480px;margin:0 auto;border:1px solid #b49aff66;border-radius:22px;background:#1a152e;color:#fcfaff;text-align:left">
- <div style="font-size:12px;letter-spacing:2px;color:#c5b6ff">NUVORA</div>
- <h2 style="margin:10px 0">Contact support</h2>
- <p style="line-height:1.55">Need help with an order or payment? Include your order ID. Never share passwords, login codes or OTPs.</p>
- <a href="https://t.me/slimelll" target="_blank" rel="noopener noreferrer" style="display:block;padding:16px;margin:12px 0;background:#bda8ff;color:#21173d;text-decoration:none;border-radius:15px;font-weight:bold">Telegram · @slimelll ↗</a>
- <a href="mailto:phoenix1522001@gmail.com?subject=NUVORA%20Support" style="display:block;padding:16px;background:#33284e;color:#fff;border-radius:15px;text-decoration:none;overflow-wrap:anywhere">Email ↗<br>phoenix1522001@gmail.com</a>
- <div class="nv-switch" style="margin-top:16px"><button type="button" data-go="Orders">Track order</button><button type="button" id="nv-copy-email">Copy email</button></div>
- <p id="nv-copy-note" role="status"></p></section>`;
- const note=acc.querySelector('#nv-copy-note');
- acc.querySelector('#nv-copy-email').onclick=async()=>{
-   try{await navigator.clipboard.writeText('phoenix1522001@gmail.com');note.textContent='Email copied.'}
-   catch{note.textContent='Press and hold the email address to copy it.'}
- };
- if(session){
-  const open=document.createElement('button');open.type='button';open.textContent='My existing support messages';
-  open.onclick=()=>{if(session)account(false,true)};acc.firstChild.append(open)
+ const email='phoenix1522001@gmail.com';
+ const el=s=>acc.querySelector(s);
+ let order='',hasOrder=false;
+ try{
+  const key=localStorage.getItem('nuvora-last-order-key');
+  hasOrder=/^[a-f0-9]{64}$/.test(key||'');
+  const saved=JSON.parse(localStorage.getItem('nv-web-keys')||'[]').find(r=>r.key===key);
+  if(hasOrder&&/^W[A-F0-9]{16}$/.test(saved?.id))order=saved.id;
+ }catch{}
+ acc.innerHTML=`<section class="care">
+ <div class="care-left"><div class="care-title"><i>${icon('Support')}</i><div><small>NUVORA / SUPPORT</small><h2>How can we help?</h2></div></div>
+ <p>For an order question, include your order ID. Never share passwords, login codes or tracking keys.</p>
+ <section class="care-card">
+ <h3>Chat with us</h3>
+ <p>${hasOrder?'Ask about an order saved on this device, or open your account inbox.':session?'Send a message and check replies in your account.':'Sign in with Google or Telegram for store chat. No store login is needed for email.'}</p>
+ ${hasOrder?'<button class="care-go" id="care-order">Open order chat →</button>':''}
+ <button id="care-chat" class="${hasOrder?'care-secondary':'care-go'}">${session?'Open account chat':'Sign in to chat'} →</button>
+ </section>
+ </div><div class="care-right"><h3>Other ways to reach us</h3>
+ <details class="care-card" id="care-email">
+ <summary><span>✉ &nbsp; Email support<small>${email}</small></span></summary>
+ <form>
+ <label>Topic<select name="topic"><option>Order status</option><option>Payment or deposit</option><option>Product question</option><option>Account help</option><option>Other</option></select></label>
+ <label>Order ID (optional)<input name="ref" maxlength="48" placeholder="Your order number" autocomplete="off"></label>
+ <label>Message<textarea name="body" rows="4" maxlength="500" required placeholder="Tell us what happened…"></textarea></label>
+ <p>Review your draft and press Send in your email app. Attach a receipt there if needed.</p>
+ <button type="submit" class="care-go">Compose in Gmail ↗</button>
+ <a id="care-mail">Use my email app</a>
+ <button type="button" id="care-copy">Copy email address</button><small role="status"></small>
+ </form></details>
+ <a class="care-card care-tg" href="https://t.me/slimelll" target="_blank" rel="noopener noreferrer"><span>Telegram<small>@slimelll</small></span>↗</a></div>
+ </section>`;
+ if(hasOrder)el('#care-order').onclick=()=>visit('OrderChat');
+ el('#care-chat').onclick=()=>visit('Chat');
+ const f=el('form'), fields=f.elements, mail=el('#care-mail');
+ fields.ref.value=order;
+ function draft(){
+  const ref=fields.ref.value.trim(),subject='NUVORA • '+fields.topic.value+(ref?' • '+ref:'');
+  const body=(ref?'Order ID: '+ref+'\n\n':'')+fields.body.value.trim();
+  const privateText=/[a-f0-9]{64}/i.test(body);
+  mail.href='mailto:'+email+(privateText?'':'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body));
+  fields.body.setCustomValidity(privateText?'Remove the private tracking key. Use your order ID only.':fields.body.value.trim()?'':'Please add a message.');
+  return 'https://mail.google.com/mail/?view=cm&fs=1&to='+encodeURIComponent(email)+'&su='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
  }
+ f.oninput=draft;f.onchange=draft;draft();
+ mail.onclick=e=>{draft();if(!f.reportValidity())e.preventDefault()};
+ f.onsubmit=e=>{
+  e.preventDefault();const url=draft();if(!f.reportValidity())return;
+  window.open(url,'_blank','noopener,noreferrer');
+  el('[role=status]').textContent='If Gmail did not open, use your email app or copy the address.';
+ };
+ el('#care-copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(email);el('[role=status]').textContent='Email copied.'}
+  catch{el('[role=status]').textContent='Press and hold the address above to copy it.'}
+ };
 }
-
 function account(deposit,support=false){
  const id=serial;
  acc.innerHTML=`<h2>${support?'Customer support':deposit?'Deposit':'My wallet'}</h2>
- <div id="nv-login"><p>Sign in to check your balance. To share a wallet, start with Google and choose Link Telegram wallet.</p><button type="button" disabled>Continue with Telegram</button><div id="nv-google" style="margin:14px auto;max-width:100%"></div></div>
- <div class="nv-switch"><button data-go="${deposit?'Wallet':'Deposit'}">${deposit?'Check balance':'＋ Deposit'}</button>
- <button data-go="Orders">Order chat</button><button data-go="Support">Support</button></div>
+ <div id="nv-login"><p>${support?'Sign in for private messages with NUVORA.':'Sign in to see your balance and deposits.'}</p><button type="button" disabled>Continue with Telegram</button><div id="nv-google" style="margin:14px auto;max-width:100%"></div></div>
+ ${!support&&!deposit?'<div class="nv-switch"><button data-go="Deposit">＋ Deposit</button></div>':''}
  <p role="status" id="nv-status"></p><div id="nv-info"></div><button id="nv-out" hidden>Log out</button>`;
  const status=$('#nv-status'),info=$('#nv-info'),login=$('#nv-login'),logout=$('#nv-out');
- logout.onclick=()=>{call('final_logout').catch(()=>{});session='';go('Wallet')};
+ logout.onclick=()=>{call('final_logout').catch(()=>{});session='';visit(support?'Support':'Wallet')};
  async function load(){
   login.querySelector('button').disabled=true;
   status.textContent='Checking account…';
@@ -247,7 +287,7 @@ function account(deposit,support=false){
    if(/login expired|invalid login|unauthorized/i.test(err.message)){
     session='';login.hidden=false;logout.hidden=true;prepare('Session expired. Please sign in again.');googleLogin();
    }else{
-    status.textContent=err.message;const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=()=>go(deposit?'Deposit':'Wallet');info.replaceChildren(retry);
+    status.textContent=err.message;const retry=document.createElement('button');retry.textContent='Retry';retry.onclick=()=>go(support?'Chat':deposit?'Deposit':'Wallet');info.replaceChildren(retry);
    }
   }
  }

@@ -450,10 +450,10 @@
     const body=()=>admin?{session:adminSession,id:key.value.trim().toUpperCase()}:{token:key.value.trim()};
     const prefix=admin?'final_admin_chat_':'final_chat_';let refreshing=false;
     const refresh=async()=>{if(refreshing||!key.value.trim())return;refreshing=true;try{const j=await webRequest({action:prefix+'list',...body()});list.replaceChildren();j.messages.forEach(m=>{const bubble=node('article');bubble.className='chat-log-bubble '+(m.sender==='admin'?'chat-log-admin':'chat-log-customer');const who=node('strong',m.sender==='admin'?'NUVORA Support':'Customer');const msg=node('p',m.text);const time=node('small',m.created);bubble.append(who,msg,time);list.append(bubble);});if(!j.messages.length)list.append(node('p','No messages yet.'));}finally{refreshing=false;}};
-    runTool(parent,'Send message',async status=>{if(!key.value.trim())throw Error('Enter your order tracking key');await webRequest({action:prefix+'send',...body(),text:text.value});text.value='';status.textContent='Message sent';await refresh();});
+    runTool(parent,'Send message',async status=>{if(!text.value.trim())throw Error('Write a message first.');if(!key.value.trim())throw Error('Open your order on the original device.');await webRequest({action:prefix+'send',...body(),text:text.value});text.value='';status.textContent='Message sent';await refresh();});
     runTool(parent,'Refresh conversation',async status=>{await refresh();status.textContent='Updated just now';});
     refresh().catch(e=>{list.replaceChildren(node('p',e.message));});
-    chatRefreshTimer=window.setInterval(()=>{if(!document.hidden)refresh().catch(()=>{});},12000);
+    chatRefreshTimer=window.setInterval(()=>{if(!document.hidden&&parent.isConnected&&(admin||parent.open))refresh().catch(()=>{});},12000);
   }
   // Web orders start after upload. Only server responses can change the active step.
   function tracking(parent){
@@ -568,9 +568,21 @@
     const add=node('form');add.className='fashion-admin-card';add.append(node('h4','Add fashion item'));const addName=toolField(add,'Product name','New fashion item'),addPrice=toolField(add,'Price (Ks)','35000');addPrice.type='number';addPrice.min='1';addPrice.step='1';const preview=node('img');preview.hidden=true;add.append(preview);const addImage=fashionUploadField(add,preview);const addButton=node('button','Add product');addButton.type='submit';add.append(addButton);add.onsubmit=async e=>{e.preventDefault();addButton.disabled=true;try{await webRequest({action:'final_fashion_add',session:adminSession,name:addName.value,price:Number(addPrice.value),...await fashionUploadData(addImage)});await invalidateCatalogue();add.reset();preview.hidden=true;alert('Product saved. Image publishing may take a few minutes.');await refresh();}catch(err){alert(err.message);}finally{addButton.disabled=false;}};parent.append(add);
     await refresh();
   }
-  toolButton(tools,'My Balance',()=>window.dispatchEvent(new Event('nv-wallet')));
-  toolButton(tools,'Track order / Chat',()=>{const p=toolPanel('Order tracking and support');tracking(p);const chat=node('details');chat.className='arc-chat';chat.append(node('summary','Order support'));p.append(chat);messages(chat);});
-  toolButton(tools,'Admin',()=>{const p=toolPanel('Admin dashboard');p.append(node('p','Sign in with a private Telegram admin code or a configured strong admin password.'));const code=toolField(p,'Telegram admin code','','password'),pass=toolField(p,'Admin password','','password');const dashboard=node('section');dashboard.hidden=true;runTool(p,'Sign in',async status=>{if(pass.value){const j=await webRequest({action:'final_password',password:pass.value});adminSession=j.token;}else adminSession=code.value.trim();code.value='';pass.value='';await webRequest({action:'nv_admin_deposits',session:adminSession});content.replaceChildren();status.textContent='Signed in';dashboard.hidden=false;});p.append(dashboard);
+  window.addEventListener('nv-track',e=>{
+    let valid=false;
+    try{valid=/^[a-f0-9]{64}$/.test(localStorage.getItem('nuvora-last-order-key')||'')}catch{}
+    const p=toolPanel('Order tracking');
+    if(!valid){
+      p.append(node('h2','No saved web orders'),node('p','Use the browser you ordered from. Wallet purchases appear in Wallet.'));
+      return;
+    }
+    tracking(p);
+    const chat=node('details');chat.className='arc-chat';chat.append(node('summary','Chat about this order'));p.append(chat);
+    let started=false;
+    chat.ontoggle=()=>{if(chat.open&&!started&&chat.isConnected){started=true;messages(chat)}};
+    if(e.detail){chat.open=true;chat.scrollIntoView({block:'nearest'})}
+  });
+  const adminTrigger=toolButton(tools,'Admin',()=>{const p=toolPanel('Admin dashboard');p.append(node('p','Sign in with a private Telegram admin code or a configured strong admin password.'));const code=toolField(p,'Telegram admin code','','password'),pass=toolField(p,'Admin password','','password');const dashboard=node('section');dashboard.hidden=true;runTool(p,'Sign in',async status=>{if(pass.value){const j=await webRequest({action:'final_password',password:pass.value});adminSession=j.token;}else adminSession=code.value.trim();code.value='';pass.value='';await webRequest({action:'nv_admin_deposits',session:adminSession});content.replaceChildren();status.textContent='Signed in';dashboard.hidden=false;});p.append(dashboard);
     const nav=node('div');nav.className='admin-dashboard-nav';dashboard.append(nav);const content=node('section');content.className='admin-dashboard-content';dashboard.append(content);
     toolButton(nav,'Wallet & support',async()=>{
       content.replaceChildren(node('h3','Wallet orders & support'));
@@ -607,6 +619,7 @@
     const statusNote=node('p');dashboard.append(statusNote);
   });
 
+  adminTrigger.dataset.admin='true';
   const mobileMenuButton = document.getElementById('mobileMenuButton');
   const nav = document.querySelector('.desktop-nav');
   mobileMenuButton.addEventListener('click', () => {
