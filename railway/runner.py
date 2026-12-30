@@ -183,7 +183,7 @@ def prepare(page, job):
             raise Hold("Buy button disabled")
         return x
 
-        last = None
+    last = None
     last_err = ""
     for _ in range(12):
         try:
