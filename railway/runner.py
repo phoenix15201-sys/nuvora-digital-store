@@ -336,7 +336,7 @@ def batch():
 
 
 def keep_alive_once():
-    if not SESSION.is_file():
+    if not SESSION.is_file() or STATE.get("paused_expired"):
         return
     from playwright.sync_api import sync_playwright
 
@@ -349,8 +349,10 @@ def keep_alive_once():
             verify_url(page)
             page.wait_for_timeout(2000)
             if is_login_expired(page):
-                alert("Smile login expired during keep-alive")
+                STATE["paused_expired"] = True
+                alert("Smile login expired during keep-alive (paused until new session)")
             else:
+                STATE["paused_expired"] = False
                 write_state(clean_state(ctx.storage_state()))
                 print("Keep-alive OK: session refreshed", flush=True)
         except Exception as exc:
