@@ -189,10 +189,15 @@ def batch():
                     nick,cost,_,_=prepare(page,q)
                     gas("rail_quote_result",key=q["key"],nick=nick,cost=float(cost),canBuy=LIVE and MAX_COIN>=cost)
                     STATE["last"]="quote OK"
-                except Exception:
-                    gas("rail_quote_result",key=q["key"],nick="",cost=None,canBuy=False)
-                    STATE["last"]="quote held"
-                    print("Quote held: verify session, package, player and coin price",flush=True)
+                except Exception as exc:
+    import traceback
+    frames = traceback.extract_tb(exc.traceback)
+    here = [f for f in frames if f.filename == file]
+    at = here[-1] if here else frames[0]
+    reason = str(exc) if isinstance(exc, Hold) else type(exc).name
+    STATE["last"] = "quote held"
+    print("QUOTE_V2", at.name, at.lineno, reason, flush=True)
+    gas("rail_quote_result", key=q["key"], nick="", cost=None, canBuy=False)
             for j in jobs[:8]:
                 oid=j["id"]; claimed=False
                 if not OID.fullmatch(oid):continue
