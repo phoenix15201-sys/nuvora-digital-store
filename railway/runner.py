@@ -182,7 +182,7 @@ def prepare(page, job):
         y = amount(unique(pay_price).inner_text())
         if x != y or x != amount(job["cost"]):
             raise Hold("Smile Coin price changed")
-        if not package_match(job["category"], job["name"], card.locator("h3").inner_text()):
+        if not package_match(job["category"], job["name"], card.locator("h3").inner_text(), smile_label):
             raise Hold("Package changed")
         if not buy.evaluate("e=>getComputedStyle(e).pointerEvents!=='none'&&e.getAttribute('aria-disabled')!=='true'"):
             raise Hold("Buy button disabled")
