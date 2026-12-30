@@ -157,9 +157,10 @@ def prepare(page, job):
     if job.get("nick") and nick != job["nick"]:
         raise Hold("Player name changed")
 
+    smile_label = str(job.get("smile_label") or "").strip()
     cards = [
         c for c in page.locator("li:has(h3)").all()
-        if c.is_visible() and package_match(job["category"], job["name"], c.locator("h3").inner_text())
+        if c.is_visible() and package_match(job["category"], job["name"], c.locator("h3").inner_text(), smile_label)
     ]
     if len(cards) != 1:
         raise Hold("Package or first-purchase eligibility not verified")
