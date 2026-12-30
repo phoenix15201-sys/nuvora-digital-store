@@ -136,4 +136,4 @@ await read();
 assert.equal(hits, 3);
 console.log(
   "PASS 30 concurrent catalog reads → 1 upstream call, private fields excluded, refresh, expiry",
-)
+);
