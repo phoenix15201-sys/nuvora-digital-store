@@ -439,18 +439,17 @@ if __name__ == "__main__":
     if LIVE and MAX_COIN <= 0:
         raise SystemExit("Set MAX_COIN_PER_ORDER")
 
-    raw_cookies = os.getenv("SMILE_COOKIES", "").strip()
-      if raw_cookies and not SESSION.is_file():
-            
+        raw_cookies = os.getenv("SMILE_COOKIES", "").strip()
+    if raw_cookies and not SESSION.is_file():
         try:
             c_list = json.loads(raw_cookies)
             state = clean_state({"cookies": c_list, "origins": []})
             write_state(state)
             print("Loaded SMILE_COOKIES into session file", flush=True)
         except Exception as e:
-            print("Cookie load error:", e, flush=True)
+            print("Cookie load error:", e, flush=True)       
 
-    print(f"CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+   print(f"CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
