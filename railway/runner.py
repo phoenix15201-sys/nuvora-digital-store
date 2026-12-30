@@ -440,7 +440,7 @@ if __name__ == "__main__":
         raise SystemExit("Set MAX_COIN_PER_ORDER")
 
         raw_cookies = os.getenv("SMILE_COOKIES", "").strip()
-    if raw_cookies and not SESSION.is_file):
+    if raw_cookies and not SESSION.is_file():
         try:
             c_list = json.loads(raw_cookies)
             state = clean_state({"cookies": c_list, "origins": []})
