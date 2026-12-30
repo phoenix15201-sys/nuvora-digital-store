@@ -183,18 +183,19 @@ def prepare(page, job):
             raise Hold("Buy button disabled")
         return x
 
-    last = None
+        last = None
+    last_err = ""
     for _ in range(12):
         try:
             now = snapshot()
             if now == last:
                 return nick, now, buy, snapshot
             last = now
-        except Hold:
+        except Hold as e:
             last = None
+            last_err = str(e)
         page.wait_for_timeout(500)
-    raise Hold("Live price or purchase controls not verified")
-
+    raise Hold(f"Live price or purchase controls not verified ({last_err})")
 
 def validate_receipt(text, job):
     if not re.search(
