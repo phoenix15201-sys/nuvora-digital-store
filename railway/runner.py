@@ -56,7 +56,7 @@ def clean_state(state):
         if urlparse(o.get("origin", "")).scheme == "https"
         and smile(urlparse(o["origin"]).hostname or "")
     ]
-    if not cookies:
+    if not cookies and not SESSION.is_files):
         raise Hold("No Smile.One session cookies")
     return {"cookies": cookies, "origins": origins}
 
