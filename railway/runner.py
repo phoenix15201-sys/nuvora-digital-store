@@ -431,6 +431,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(409, {"ok": False, "error": "Busy"})
                 try:
                     write_state(state)
+                    STATE["paused_expired"] = False
                 finally:
                     MUTEX.release()
                 return self.reply(200, {"ok": True})
