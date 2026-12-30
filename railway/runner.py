@@ -18,11 +18,11 @@ SMILE_KEY = os.getenv("SMILE_KEY", "").strip()
 STORE = os.getenv("STORE_URL", "").strip()
 LIVE = os.getenv("LIVE_BUY", "").strip().upper() == "YES"
 MAX_COIN = Decimal(os.getenv("MAX_COIN_PER_ORDER", "0").strip() or "0")
-KEEP_ALIVE_SECONDS = int(os.getenv("KEEP_ALIVE_SECONDS", "1800").strip() or "1800")
+KEEP_ALIVE_SECONDS = int(os.getenv("KEEP_ALIVE_SECONDS", "480").strip() or "480")
 
 MUTEX = threading.Lock()
 WAKE = threading.Event()
-STATE = {"busy": False, "last": "idle"}
+STATE = {"busy": False, "last": "idle", "paused_expired": False}
 SESSION = DATA / "smile-session.json"
 DEC = re.compile(r"\d{1,7}(?:[.,]\d{1,2})?")
 OID = re.compile(r"(?:W|D-)[A-F0-9]{16}")
