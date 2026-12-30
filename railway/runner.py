@@ -78,9 +78,13 @@ def gas(op, **payload):
     return result
 
 
-def package_match(category, name, label):
-    label = re.sub(r"\s+", "", label).lower()
-    m = re.fullmatch(r"(?:diamond|diamonds|diamante|diamantes)[×x]?(\d+)\+(\d+)", label)
+def package_match(category, name, label, smile_label=""):
+    raw_label = re.sub(r"\s+", "", label).lower()
+    if smile_label:
+        target = re.sub(r"\s+", "", smile_label).lower()
+        return raw_label == target
+
+    m = re.fullmatch(r"(?:diamond|diamonds|diamante|diamantes)[×x]?(\d+)\+(\d+)", raw_label)
     if category == "💎 Double Diamond":
         d = re.fullmatch(r"(50|150|250|500)\+\1", name)
         return bool(d and m and m[1] == m[2] == d[1])
@@ -89,7 +93,7 @@ def package_match(category, name, label):
         # Double-bonus packages cannot be substituted for an ordinary package.
         return bool(n and m and m[1] != m[2] and int(m[1]) + int(m[2]) == int(n[1].replace(",", "")))
     if category == "🌟 Special Bundle" and name == "Weekly Pass":
-        return label in ("passesemanaldediamante", "passesemanaldiamante", "weeklydiamondpass", "weeklypass")
+        return raw_label in ("passesemanaldediamante", "passesemanaldiamante", "weeklydiamondpass", "weeklypass")
     return False
 
 
