@@ -177,11 +177,25 @@ def batch():
     jobs=[j for j in jobs if j["state"]=="rk_smile_wait"] if LIVE and info.get("railMode")=="LIVE" else []
     if not quotes and not jobs:return
     if not SESSION.is_file():
-        for q in quotes:try:nick,cost,_,_=prepare(page,q)
-            gas("rail_quote_result",key=q["key"],nick=nick,cost=float(cost),canBuy=LIVE and MAX_COIN>=cost)
-        STATE["last"]="quote OK"except Exception as exc:import traceback frames = traceback.extract_tb(exc.traceback)
-        STATE["last"]="quote held"print("QUOTE_V2", type(exc).name, frames[-1].lineno, flush=True)
-        gas("rail_quote_result",key=q["key"],nick="",cost=None,canBuy=False)
+        for q in quotes:gas("rail_quote_result",key=q["key"],nick="",cost=None,canBuy=False)
+        alert("Smile session missing");return
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=True)
+        try:
+            ctx=browser.new_context(storage_state=str(SESSION),locale="pt-BR",viewport={"width":1280,"height":900})
+            page=ctx.new_page()
+            for q in quotes:
+                try:
+                    nick,cost,_,_=prepare(page,q)
+                    gas("rail_quote_result",key=q["key"],nick=nick,cost=float(cost),canBuy=LIVE and MAX_COIN>=cost)
+                    STATE["last"]="quote OK"
+                except Exception as exc:
+                    import traceback
+                    frames = traceback.extract_tb(exc.__traceback__)
+                    at = next((f for f in reversed(frames) if f.filename == __file__), frames[0])
+                    STATE["last"] = "quote held"
+                    print("QUOTE_V2", at.name, at.lineno, type(exc).__name__, flush=True)
+                    gas("rail_quote_result", key=q["key"], nick="", cost=None, canBuy=False)
             for j in jobs[:8]:
                 oid=j["id"]; claimed=False
                 if not OID.fullmatch(oid):continue
