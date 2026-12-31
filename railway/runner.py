@@ -285,17 +285,34 @@ def prepare(page, job, *, quote_only=False):
     card, expected, first = choose_package(page, job, target)
     check_game_page(page, target)
     coin = unique(page.locator(".sectionNav-cartao.smilecoin"))
+    # An observed style change is useful for preview only.
+    before_bur = quote_only and coin.evaluate("e => e.classList.contains('bur')")
     coin.click(timeout=7000)
     price = coin.locator(".cartao-price.spec-price")
     buy = unique(page.locator(".Nav-btn").filter(has_text=re.compile(r"Comprar agora|Buy now", re.I)))
     pay_price = page.locator("#display-pc-payment-amount")
 
+    preview_only = False
+
     def snapshot():
+        nonlocal preview_only
         check_game_page(page, target)
         if user.input_value() != game or server.input_value() != zone or page.locator("#mnickname").inner_text().strip() != nick:
             raise Hold("Player fields changed")
-        if not selected(card) or not selected(coin):
-            raise Hold("Package or Smile Coin selection not confirmed")
+        if not selected(card):
+            raise Hold("Package selection not confirmed")
+        if not selected(coin):
+            if not quote_only or before_bur or not coin.evaluate("""e => {
+                const marked = [...document.querySelectorAll('.sectionNav-cartao.bur')];
+                return e.matches('.sectionNav-cartao.smilecoin.bur') &&
+                  marked.length === 1 && marked[0] === e &&
+                  !e.matches('[aria-disabled=true],[aria-checked=false],[aria-selected=false],[aria-pressed=false]') &&
+                  ![...document.querySelectorAll('.sectionNav-cartao')].some(x =>
+                    x !== e && (x.matches('.selected,.active,.checked,.current,[aria-checked=true],[aria-selected=true],[aria-pressed=true]') ||
+                    x.querySelector('input:checked')));
+            }"""):
+                raise Hold("Smile Coin selection not confirmed")
+            preview_only = True
         x = amount(unique(price).inner_text())
         y = amount(unique(pay_price).inner_text())
         if x != y or x != amount(job["cost"]):
@@ -314,6 +331,9 @@ def prepare(page, job, *, quote_only=False):
             if now == last:
                 if quote_only and is_login_expired(page):
                     raise Hold("Smile login expired")
+                if preview_only:
+                    print("QUOTE_COIN_BUR_PREVIEW_ONLY", flush=True)
+                    return nick, now, None, None
                 return nick, now, buy, snapshot
             last = now
         except Hold as e:
@@ -400,8 +420,8 @@ def batch():
             page = ctx.new_page()
             for q in quotes:
                 try:
-                    nick, cost, _, _ = prepare(page, q, quote_only=True)
-                    reply = gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), canBuy=LIVE and MAX_COIN >= cost and not expected_package(q)[1])
+                    nick, cost, verified_buy, _ = prepare(page, q, quote_only=True)
+                    reply = gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), canBuy=verified_buy is not None and LIVE and MAX_COIN >= cost and not expected_package(q)[1])
                     if reply.get("expired"):
                         STATE["last"] = "quote expired"
                         print("QUOTE_EXPIRED", flush=True)
