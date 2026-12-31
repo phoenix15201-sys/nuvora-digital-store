@@ -78,7 +78,7 @@ def gas(op, **payload):
     return result
 
 
-def package_match(category, name, label, smile_label=""):
+def original_package_match(category, name, label, smile_label=""):
     raw_label = re.sub(r"\s+", "", label).lower()
     if smile_label:
         target = re.sub(r"\s+", "", smile_label).lower()
@@ -123,15 +123,125 @@ def is_login_expired(page):
     return False
 
 
+# Package extension. Never accept a URL supplied by a job.
+MCGG_PAGE = "https://www.smile.one/merchant/game/magicchessgogo"
+MCGG_CATEGORY = re.compile(r"(?:♟️?|🎮|💎)? *(?:MCGG|Magic Chess:? *Go *Go)(?: +Diamonds?)?", re.I)
+ML_PACKS = "78+8 156+16 234+23 625+81 1860+335 3099+589 4649+883 7740+1548".split()
+MC_PACKS = ML_PACKS + "310+34 465+51 1160+186 1547+278".split()
+FIRST = {"50":"50+5", "150":"150+15", "250":"250+25", "500":"500+65"}
+WEEK = {"weeklydiamondpass", "weeklypass", "passesemanaldediamante", "passesemanaldiamante"}
+SPECIAL = {
+    "lukasbattlebounty": {"lukasbattlebounty", "recompensadebatalhadolukas"},
+    "battlefordiscounts": {"battlefordiscounts", "batalhepordescontos"},
+}
+
+
+def game_page(category):
+    if MCGG_CATEGORY.fullmatch(category.strip()):
+        return MCGG_PAGE
+    if category in SUPPORTED:
+        return PAGE
+    raise Hold("Unsupported game package")
+
+
+def check_game_page(page, target):
+    verify_url(page)
+    if urlparse(page.url).path.rstrip("/") != urlparse(target).path:
+        raise Hold("Unexpected Smile.One game page")
+
+
+def compact_label(value):
+    return re.sub(r"\s+", "", str(value)).casefold()
+
+
+def diamond_pair(value):
+    m = re.fullmatch(r"(?:(?:diamonds?|diamantes?)[×x]?)?([1-9][0-9]*\+[1-9][0-9]*)", compact_label(value))
+    return m[1] if m else None
+
+
+def expected_package(job):
+    cat = job["category"]
+    mc = game_page(cat) == MCGG_PAGE
+    name = str(job["name"]).strip()
+    label = str(job.get("smile_label") or "").strip()
+    key = compact_label(name)
+    if mc:
+        key = re.sub("^mcgg", "", key)
+    if (mc or cat == "🌟 Special Bundle") and key in WEEK:
+        aliases = WEEK
+    elif mc and key in SPECIAL:
+        aliases = SPECIAL[key]
+    else:
+        aliases = None
+    if aliases:
+        if label and compact_label(label) not in aliases:
+            raise Hold("Sheet special package mismatch")
+        return aliases, False
+    if cat == "🌟 Special Bundle":
+        raise Hold("Unmapped bundle")
+    double = re.fullmatch(r"doublediamond(50|150|250|500)", key) if mc else None
+    if cat == "💎 Double Diamond":
+        double = re.fullmatch(r"(50|150|250|500)\+\1", key)
+        if not double:
+            raise Hold("Unknown first purchase package")
+    if double:
+        pair = FIRST[double[1]]
+    else:
+        allowed = MC_PACKS if mc else ML_PACKS
+        pair = diamond_pair(key)
+        if not pair:
+            total = re.fullmatch(r"([1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+)(?:diamonds?)?", key)
+            if total:
+                choices = [v for v in allowed if sum(map(int,v.split("+"))) == int(total[1].replace(",",""))]
+                if len(choices) == 1:
+                    pair = choices[0]
+        if pair not in allowed:
+            raise Hold("Unmapped diamond package")
+    if label and diamond_pair(label) != pair:
+        raise Hold("Sheet smile_label conflicts with product")
+    return {pair}, bool(double)
+
+
+def package_match(category, name, label, smile_label=""):
+    try:
+        expected, _ = expected_package(dict(category=category, name=name, smile_label=smile_label))
+    except Hold:
+        return False
+    return (diamond_pair(label) or compact_label(label)) in expected
+
+
+def card_matches(card, expected):
+    headings = card.locator("h3")
+    if headings.count() != 1:
+        return False
+    title = headings.inner_text()
+    return (diamond_pair(title) or compact_label(title)) in expected
+
+
+def choose_package(page, job, target):
+    check_game_page(page, target)
+    expected, first = expected_package(job)
+    cards = [c for c in page.locator("li:has(h3)").all()
+             if c.is_visible() and card_matches(c, expected)]
+    if len(cards) != 1:
+        raise Hold("Package missing or ambiguous")
+    card = cards[0]
+    if not card.is_enabled() or card.get_attribute("aria-disabled") == "true":
+        raise Hold("Package unavailable")
+    card.click(timeout=7000)
+    return card, expected, first
+
+
 def prepare(page, job):
     game, zone = str(job["game"]), str(job["zone"])
     if not re.fullmatch(r"[1-9]\d{0,14}", game) or not re.fullmatch(r"[1-9]\d{0,7}", zone):
         raise Hold("Invalid IDs")
-    if job["category"] not in SUPPORTED:
-        raise Hold("Unsupported game package")
-    page.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
-    verify_url(page)
-    page.locator("#user_id").wait_for(state="visible", timeout=18000)
+    target = game_page(job["category"])
+    page.goto(target, wait_until="domcontentloaded", timeout=45000)
+    check_game_page(page, target)
+    user_selector = '#user_id, input[placeholder="User ID" i]'
+    server_selector = '#zone_id, input[placeholder="Zone ID" i], input[placeholder="Server ID" i]'
+    page.locator(user_selector).first.wait_for(state="visible", timeout=18000)
 
     cancel = page.get_by_text("Cancelar", exact=True)
     if cancel.count() == 1 and cancel.is_visible():
@@ -143,7 +253,7 @@ def prepare(page, job):
     if is_login_expired(page):
         raise Hold("Smile login expired")
 
-    user, server = unique(page.locator("#user_id")), unique(page.locator("#zone_id"))
+    user, server = unique(page.locator(user_selector)), unique(page.locator(server_selector))
     user.fill(game)
     server.fill(zone)
     server.press("Tab")
@@ -157,16 +267,8 @@ def prepare(page, job):
     if job.get("nick") and nick != job["nick"]:
         raise Hold("Player name changed")
 
-    smile_label = str(job.get("smile_label") or "").strip()
-    cards = [
-        c for c in page.locator("li:has(h3)").all()
-        if c.is_visible() and package_match(job["category"], job["name"], c.locator("h3").inner_text(), smile_label)
-    ]
-    if len(cards) != 1:
-        raise Hold("Package or first-purchase eligibility not verified")
-    card = cards[0]
-    card.click(timeout=7000)
-
+    card, expected, first = choose_package(page, job, target)
+    check_game_page(page, target)
     coin = unique(page.locator(".sectionNav-cartao.smilecoin"))
     coin.click(timeout=7000)
     price = coin.locator(".cartao-price.spec-price")
@@ -174,6 +276,7 @@ def prepare(page, job):
     pay_price = page.locator("#display-pc-payment-amount")
 
     def snapshot():
+        check_game_page(page, target)
         if user.input_value() != game or server.input_value() != zone or page.locator("#mnickname").inner_text().strip() != nick:
             raise Hold("Player fields changed")
         if not selected(card) or not selected(coin):
@@ -182,7 +285,7 @@ def prepare(page, job):
         y = amount(unique(pay_price).inner_text())
         if x != y or x != amount(job["cost"]):
             raise Hold("Smile Coin price changed")
-        if not package_match(job["category"], job["name"], card.locator("h3").inner_text(), smile_label):
+        if not card_matches(card, expected):
             raise Hold("Package changed")
         if not buy.evaluate("e=>getComputedStyle(e).pointerEvents!=='none'&&e.getAttribute('aria-disabled')!=='true'"):
             raise Hold("Buy button disabled")
@@ -281,7 +384,7 @@ def batch():
             for q in quotes:
                 try:
                     nick, cost, _, _ = prepare(page, q)
-                    gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), canBuy=LIVE and MAX_COIN >= cost)
+                    gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), canBuy=LIVE and MAX_COIN >= cost and not expected_package(q)[1])
                     STATE["last"] = "quote OK"
                 except Exception as exc:
                     reason = str(exc) if isinstance(exc, Hold) else repr(exc)
@@ -296,6 +399,8 @@ def batch():
                     continue
                 try:
                     nick, cost, buy, check = prepare(page, j)
+                    if expected_package(j)[1]:
+                        raise Hold("Double bonus requires manual eligibility review")
                     if cost > MAX_COIN:
                         raise Hold("Coin limit exceeded")
                     r = gas("claim", id=oid, name=j["name"], game=str(j["game"]), zone=str(j["zone"]), cost=float(cost), rail=True)
