@@ -475,6 +475,8 @@ if (
   nvCurrentWebhook !== nvPublicBase
 ) {
   return resp("OTHER_WEBHOOK", 409);
+}
+
       stage = "CHECK_RIKKA_LOGIN_OR_NETWORK";
       await ask(e, null);
       stage = "CHECK_WEBHOOK";
