@@ -253,8 +253,9 @@ class InsufficientCoin(Hold):
 
 def check_coin_error(page):
     text = page.locator("body").inner_text(timeout=4000)
-    if re.search(r"(?im)^\s*(?:saldo (?:de (?:smile coins?|moedas? smile) )?insuficiente|(?:smile coins?|moedas? smile) insuficientes?|insufficient (?:smile coins?|balance|funds|coin balance|smile coin balance)|not enough smile coins?|(?:seu )?saldo (?:é )?insuficiente para (?:realizar|concluir) (?:a |esta )?compra)[.! ]*\s*$", text):
-        if re.search(r"(?i)successful|com sucesso|order id|transaction id|número do pedido",text):
+    text = re.sub(r"[^\S\r\n]+", " ", text)
+    if re.search(r"(?im)^\s*(?:saldo (?:de (?:smile coins?|moedas? smile) )?insuficiente|(?:smile coins?|moedas? smile) insuficientes?|insufficient (?:smile coins?|balance|funds|coin balance|smile coin balance)|not enough smile coins?|(?:seu )?saldo (?:é )?insuficiente para (?:efetuar|realizar|concluir) (?:a |esta )?compra)[.! ]*\s*$", text):
+        if re.search(r"(?i)successful|\bsucesso\b|bem-sucedid[oa]|order id|transaction id|número do pedido|id do pedido|[✓✔✅]",text):
             raise Hold("Conflicting purchase signals")
         raise InsufficientCoin("Item not available")
 
@@ -370,14 +371,79 @@ def prepare(page, job, *, quote_only=False):
         page.wait_for_timeout(500)
     raise Hold(f"Live price or purchase controls not verified ({last_err})")
 
+HISTORY_URL = os.getenv("SMILE_HISTORY_URL", "").strip()
+ORDER_LABEL = r"(?:ID do Pedido|Order ID|Número do pedido|Order No\.?)"
+SERIAL = r"([A-Za-z0-9-]{6,80})"
+
+def history_link(page):
+    urls = [HISTORY_URL] if HISTORY_URL else page.locator("a[href]").evaluate_all(
+        "links => links.map(a=>a.href).filter(x=>x.includes('/customer/or'))")
+    if not isinstance(urls, list):
+        return ""
+    allowed = {u for u in urls if re.fullmatch(
+        r"https://(?:www\.)?smile\.one/customer/orders?(?:/(?:index|list|history))?/?", u)}
+    if HISTORY_URL and not allowed:
+        raise Hold("Check SMILE_HISTORY_URL before purchase")
+    return next(iter(allowed)) if len(allowed) == 1 else ""
+
+
+def read_orders(ctx, url):
+    if not url:
+        return []
+    tab = ctx.new_page()
+    try:
+        tab.goto(url, wait_until="domcontentloaded", timeout=12000)
+        tab.get_by_text(re.compile(r"ID do Pedido|Order ID", re.I)).first.wait_for(timeout=6000)
+        verify_url(tab)
+        if urlparse(tab.url).path.rstrip('/') != urlparse(url).path.rstrip('/') or is_login_expired(tab):
+            return []
+        text = tab.locator("body").inner_text(timeout=2500)
+        cards = re.split(r"(?im)^\s*" + ORDER_LABEL + r"\s*:\s*", text)[1:]
+        return [re.sub(r"\s+", " ", x).strip() for x in cards if x.strip()]
+    except Exception:
+        return []
+    finally:
+        tab.close()
+
+
+def matched_orders(before, after, job):
+    # History is corroboration only. A matching card alone never proves who clicked.
+    seen = {row.split()[0] for row in before}
+    if not seen or not any(row.split()[0] in seen for row in after):
+        return []
+    labels, double = expected_package(job)
+    if double or len(labels) != 1:
+        return []
+    pair = next(iter(labels))
+    if not re.fullmatch(r"\d+\+\d+", pair):
+        return []
+    total = sum(map(int, pair.split("+")))
+    game = r"Magic Chess:\s*Go Go" if game_page(job["category"]) == MCGG_PAGE else r"Mobile Legends(?::? Bang Bang)?"
+    product = game + r"(?: BR)?\s*-\s*diamond_" + str(total) + r"(?=\s|$)"
+    hits = []
+    for card in after:
+        m = re.match(SERIAL + r"\s+Status\s*:\s*(?:Sucesso|Success)\s+" + product, card, re.I)
+        if not m or m[1] in seen or len(re.findall(r"Status\s*:",card,re.I))!=1:
+            continue
+        def field(label):
+            return re.findall(label + r"\s*:?\s*(\d+)(?!\d)", card, re.I)
+        if (field("UID/Email")==[str(job["game"])] and
+            field(r"(?:ID do servidor|Server ID)")==[str(job["zone"])] and
+            re.search(r"Order Time\s*:?\s*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", card)):
+            hits.append(m[1])
+    return hits
+
+
 def validate_receipt(text, job):
+    if re.search(r"(?i)\b(?:failed|rejected|cancelled|canceled|pending|refused|falhou|recusado|cancelado|pendente|insuficiente|insufficient)\b", text):
+        raise Hold("Conflicting purchase signals")
     if not re.search(
-        r"(?im)^\s*(?:payment successful|purchase successful|pagamento (?:realizado com sucesso|bem-sucedido)|compra (?:realizada com sucesso|bem-sucedida))\s*[.!]?\s*$",
+        r"(?im)^\s*(?:Sucesso|payment successful|purchase successful|pagamento (?:realizado com sucesso|bem-sucedido)|compra (?:realizada com sucesso|bem-sucedida))\s*[.!]?\s*$",
         text,
     ):
         raise Hold("Purchase result needs review")
     m = re.findall(
-        r"(?im)^\s*(?:Transaction ID|Order ID|Order No\.?|ID da transação|Número do pedido|N[úu]mero da transa[çc][ãa]o)\s*[:#]\s*([A-Za-z0-9-]{6,80})\s*$",
+        r"(?im)^\s*(?:ID do Pedido|Transaction ID|Order ID|Order No\.?|ID da transação|Número do pedido|N[úu]mero da transa[çc][ãa]o)\s*[:#]\s*([A-Za-z0-9-]{6,80})\s*$",
         text,
     )
     if (
@@ -481,6 +547,14 @@ def batch():
                         raise Hold("Unexpected order")
                     if cost > MAX_COIN:
                         raise Hold("Coin limit exceeded")
+                    aliases, _ = expected_package(j)
+                    history = history_link(page) if len(aliases)==1 and re.fullmatch(r"\d+\+\d+", next(iter(aliases))) else ""
+                    if not history:
+                        print("HISTORY_UNAVAILABLE receipt verification only", flush=True)
+                    before = read_orders(ctx, history)
+                    print("HISTORY_BASELINE", len(before), flush=True)
+                    if history and not before:
+                        raise Hold("History not readable before Buy")
                     r = gas("claim", attempt=attempt, id=oid, name=j["name"], game=str(j["game"]), zone=str(j["zone"]), cost=float(cost), rail=True, afterReceipt=True)
                     if not r.get("claimed"):
                         raise Hold("Claim refused")
@@ -490,21 +564,35 @@ def batch():
                     if not buy.is_enabled() or not buy.is_visible():
                         raise Hold("Buy disabled")
                     # One real click only after the locked claim, never in quote mode.
-                    if re.search(r"(?i)payment successful|purchase successful|com sucesso|bem-sucedid[oa]", page.locator("body").inner_text()):
+                    if re.search(r"(?i)payment successful|purchase successful|com sucesso|bem-sucedid[oa]|id do pedido\s*:", page.locator("body").inner_text()):
                         raise Hold("Previous receipt still visible")
                     buy.click(timeout=8000)
                     receipt = None
+                    diagnostic = "No verified result"
                     for _ in range(20):
                         page.wait_for_timeout(1000)
                         verify_url(page)
                         check_coin_error(page)
                         try:
-                            receipt = validate_receipt(page.locator("body").inner_text(), j)
+                            body = page.locator("body").inner_text(timeout=4000)
+                            if re.search(r"(?i)Todos os pedidos|Order History", body) and re.search(r"(?i)ID do Pedido\s*:", body):
+                                diagnostic = "Order history visible, manual match required"
+                                break
+                            receipt = validate_receipt(body, j)
                             break
-                        except Hold:
-                            pass
+                        except Hold as err:
+                            diagnostic = str(err)
+                            if re.search(r"(?i)[✓✔✅]|\bsucesso\b", body) and diagnostic == "Purchase result needs review":
+                                diagnostic = "Success sign without verified receipt"
+                    if history:
+                        hits = matched_orders(before, read_orders(ctx, history), j)
+                        print("HISTORY_NEW_MATCHES", len(hits), flush=True)
+                        if receipt and hits != [receipt]:
+                            raise Hold("Receipt and history not reconciled")
+                        if not receipt and hits:
+                            diagnostic = "History candidate requires manual receipt verification"
                     if not receipt:
-                        raise Hold("Purchase outcome uncertain")
+                        raise Hold("Purchase outcome uncertain: " + diagnostic)
                     # Retry only the same receipt, never the payment click.
                     proof = dict(attempt=attempt, id=oid, sn=receipt, confirm=True, receiptVerified=True,
                                  name=j["name"], game=str(j["game"]), zone=str(j["zone"]), cost=float(cost))
@@ -664,7 +752,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
