@@ -17,7 +17,10 @@ TOKEN = os.getenv("NV_RAIL_KEY", "").strip()
 SMILE_KEY = os.getenv("SMILE_KEY", "").strip()
 STORE = os.getenv("STORE_URL", "").strip()
 LIVE = os.getenv("LIVE_BUY", "").strip().upper() == "YES"
-MAX_COIN = Decimal(os.getenv("MAX_COIN_PER_ORDER", "0").strip() or "0")
+# Version-scoped limit so legacy deployments keep their previous cap.
+MAX_COIN = Decimal(os.getenv("NV_RECEIPT_MAX_COIN_PER_ORDER", os.getenv("MAX_COIN_PER_ORDER","0")).strip() or "0")
+if not MAX_COIN.is_finite() or MAX_COIN > Decimal("1000"):
+    raise SystemExit("Invalid receipt limit (maximum 1000)")
 KEEP_ALIVE_SECONDS = int(os.getenv("KEEP_ALIVE_SECONDS", "480").strip() or "480")
 
 MUTEX = threading.Lock()
@@ -244,6 +247,18 @@ def wait_quote_login(page, target):
     raise Hold("Smile login expired")
 
 
+class InsufficientCoin(Hold):
+    pass
+
+
+def check_coin_error(page):
+    text = page.locator("body").inner_text(timeout=4000)
+    if re.search(r"(?im)^\s*(?:saldo (?:de (?:smile coins?|moedas? smile) )?insuficiente|(?:smile coins?|moedas? smile) insuficientes?|insufficient (?:smile coins?|balance|funds|coin balance|smile coin balance)|not enough smile coins?|(?:seu )?saldo (?:é )?insuficiente para (?:realizar|concluir) (?:a |esta )?compra)[.! ]*\s*$", text):
+        if re.search(r"(?i)successful|com sucesso|order id|transaction id|número do pedido",text):
+            raise Hold("Conflicting purchase signals")
+        raise InsufficientCoin("Item not available")
+
+
 def prepare(page, job, *, quote_only=False):
     game, zone = str(job["game"]), str(job["zone"])
     if not re.fullmatch(r"[1-9]\d{0,14}", game) or not re.fullmatch(r"[1-9]\d{0,7}", zone):
@@ -262,8 +277,10 @@ def prepare(page, job, *, quote_only=False):
         except Exception:
             pass
 
-    if not quote_only and is_login_expired(page):
-        raise Hold("Smile login expired")
+    if not quote_only:
+        if job.get("afterReceipt") is not True:
+            raise Hold("Wallet confirmation missing")
+        wait_quote_login(page, target)
 
     user, server = unique(page.locator(user_selector)), unique(page.locator(server_selector))
     user.fill(game)
@@ -285,24 +302,33 @@ def prepare(page, job, *, quote_only=False):
     card, expected, first = choose_package(page, job, target)
     check_game_page(page, target)
     coin = unique(page.locator(".sectionNav-cartao.smilecoin"))
-    # An observed style change is useful for preview only.
-    before_bur = quote_only and coin.evaluate("e => e.classList.contains('bur')")
+    # Require the selected payment tile to change, stay unique, and match both prices.
+    before_bur = coin.evaluate("e => e.classList.contains('bur')")
     coin.click(timeout=7000)
+    check_coin_error(page)
     price = coin.locator(".cartao-price.spec-price")
     buy = unique(page.locator(".Nav-btn").filter(has_text=re.compile(r"Comprar agora|Buy now", re.I)))
     pay_price = page.locator("#display-pc-payment-amount")
 
-    preview_only = False
+    check_coin_error(page)
 
     def snapshot():
-        nonlocal preview_only
+        check_coin_error(page)
+        if is_login_expired(page):
+            raise Hold("Login required")
         check_game_page(page, target)
         if user.input_value() != game or server.input_value() != zone or page.locator("#mnickname").inner_text().strip() != nick:
             raise Hold("Player fields changed")
         if not selected(card):
             raise Hold("Package selection not confirmed")
+        if not coin.evaluate("""e => e.matches('.sectionNav-cartao.smilecoin') &&
+              !e.matches('[aria-disabled=true],[aria-checked=false],[aria-selected=false],[aria-pressed=false]') &&
+              ![...document.querySelectorAll('.sectionNav-cartao')].some(x =>
+                 x !== e && (x.matches('.bur,.selected,.active,.checked,.current,[aria-checked=true],[aria-selected=true],[aria-pressed=true]') ||
+                      x.querySelector('input:checked')))"""):
+            raise Hold("Ambiguous payment method")
         if not selected(coin):
-            if not quote_only or before_bur or not coin.evaluate("""e => {
+            if before_bur or not coin.evaluate("""e => {
                 const marked = [...document.querySelectorAll('.sectionNav-cartao.bur')];
                 return e.matches('.sectionNav-cartao.smilecoin.bur') &&
                   marked.length === 1 && marked[0] === e &&
@@ -312,7 +338,8 @@ def prepare(page, job, *, quote_only=False):
                     x.querySelector('input:checked')));
             }"""):
                 raise Hold("Smile Coin selection not confirmed")
-            preview_only = True
+            if not coin.is_visible() or not coin.is_enabled():
+                raise Hold("Payment method unavailable")
         x = amount(unique(price).inner_text())
         y = amount(unique(pay_price).inner_text())
         if x != y or x != amount(job["cost"]):
@@ -331,11 +358,12 @@ def prepare(page, job, *, quote_only=False):
             if now == last:
                 if quote_only and is_login_expired(page):
                     raise Hold("Smile login expired")
-                if preview_only:
-                    print("QUOTE_COIN_BUR_PREVIEW_ONLY", flush=True)
-                    return nick, now, None, None
+                if quote_only:
+                    print("QUOTE_COIN_PRICE_VERIFIED", flush=True)
                 return nick, now, buy, snapshot
             last = now
+        except InsufficientCoin:
+            raise
         except Hold as e:
             last = None
             last_err = str(e)
@@ -362,7 +390,7 @@ def validate_receipt(text, job):
         r"(?im)^\s*(?:Smile Coin|Moeda Smile|Amount|Valor)\s*[:=]\s*(\d+(?:[.,]\d{1,2})?)\s*(?:Smile Coins?|Moedas? Smile)?\s*$",
         text,
     )
-    if not coin_lines or not any(amount(v) == amount(job["cost"]) for v in coin_lines):
+    if not coin_lines or not all(amount(v) == amount(job["cost"]) for v in coin_lines):
         raise Hold("Receipt coin cost not verified")
     return m[0]
 
@@ -403,13 +431,15 @@ def batch():
     info = gas("status")
     quotes = gas("rail_quotes")["quotes"]
     jobs = gas("list")["jobs"]
-    jobs = [j for j in jobs if j["state"] == "rk_smile_wait"] if LIVE and info.get("railMode") == "LIVE" else []
+    jobs = [j for j in jobs if j["state"] == "rk_smile_wait" and j.get("afterReceipt") is True] if info.get("receiptVersion")==2 and info.get("active") and LIVE and info.get("railMode") == "LIVE" else []
     print(f"BATCH quotes={len(quotes)} jobs={len(jobs)}", flush=True)
     if not quotes and not jobs:
         return
     if not SESSION.is_file():
         for q in quotes:
             gas("rail_quote_result", key=q["key"], nick="", cost=None, canBuy=False)
+        for j in jobs:
+            gas("rail_hold", id=j["id"], reason="Missing session")
         alert("Smile session missing")
         return
 
@@ -421,7 +451,7 @@ def batch():
             for q in quotes:
                 try:
                     nick, cost, verified_buy, _ = prepare(page, q, quote_only=True)
-                    reply = gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), canBuy=verified_buy is not None and LIVE and MAX_COIN >= cost and not expected_package(q)[1])
+                    reply = gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), afterReceipt=True, receiptVersion=2, canBuy=info.get("receiptVersion")==2 and info.get("active") is True and q.get("liveTarget") is True and verified_buy is not None and LIVE and MAX_COIN >= cost and not expected_package(q)[1])
                     if reply.get("expired"):
                         STATE["last"] = "quote expired"
                         print("QUOTE_EXPIRED", flush=True)
@@ -429,33 +459,45 @@ def batch():
                     STATE["last"] = "quote OK"
                     print("QUOTE_RESULT_SENT", flush=True)
                 except Exception as exc:
-                    reason = str(exc) if isinstance(exc, Hold) else repr(exc)
+                    reason = str(exc) if isinstance(exc, Hold) else type(exc).__name__
                     STATE["last"] = "quote held"
                     print("QUOTE_HELD:", reason, flush=True)
-                    gas("rail_quote_result", key=q["key"], nick="", cost=None, canBuy=False)
+                    if reason in ("Smile login expired", "Login required"):
+                        STATE["paused_expired"] = True
+                        alert("Sign in to Smile.One again before checkout")
+                    gas("rail_quote_result", key=q["key"], nick="", cost=None, canBuy=False, lowCoin=isinstance(exc, InsufficientCoin))
 
             for j in jobs[:8]:
                 oid = j["id"]
                 claimed = False
+                attempt = os.urandom(16).hex()
                 if not OID.fullmatch(oid):
                     continue
                 try:
                     nick, cost, buy, check = prepare(page, j)
                     if expected_package(j)[1]:
                         raise Hold("Double bonus requires manual eligibility review")
+                    if not oid.startswith("W") or not j.get("nick"):
+                        raise Hold("Unexpected order")
                     if cost > MAX_COIN:
                         raise Hold("Coin limit exceeded")
-                    r = gas("claim", id=oid, name=j["name"], game=str(j["game"]), zone=str(j["zone"]), cost=float(cost), rail=True)
+                    r = gas("claim", attempt=attempt, id=oid, name=j["name"], game=str(j["game"]), zone=str(j["zone"]), cost=float(cost), rail=True, afterReceipt=True)
                     if not r.get("claimed"):
                         raise Hold("Claim refused")
                     claimed = True
                     verify_url(page)
                     check()
+                    if not buy.is_enabled() or not buy.is_visible():
+                        raise Hold("Buy disabled")
+                    # One real click only after the locked claim, never in quote mode.
+                    if re.search(r"(?i)payment successful|purchase successful|com sucesso|bem-sucedid[oa]", page.locator("body").inner_text()):
+                        raise Hold("Previous receipt still visible")
                     buy.click(timeout=8000)
                     receipt = None
                     for _ in range(20):
                         page.wait_for_timeout(1000)
                         verify_url(page)
+                        check_coin_error(page)
                         try:
                             receipt = validate_receipt(page.locator("body").inner_text(), j)
                             break
@@ -463,21 +505,35 @@ def batch():
                             pass
                     if not receipt:
                         raise Hold("Purchase outcome uncertain")
-                    gas("finish", id=oid, sn=receipt, confirm=True)
+                    # Retry only the same receipt, never the payment click.
+                    proof = dict(attempt=attempt, id=oid, sn=receipt, confirm=True, receiptVerified=True,
+                                 name=j["name"], game=str(j["game"]), zone=str(j["zone"]), cost=float(cost))
+                    try:
+                        result = gas("finish", **proof)
+                    except (OSError, ValueError):
+                        result = gas("finish", **proof)
+                    if result.get("status") != "delivered":
+                        raise Hold("Delivery needs reconciliation")
                     STATE["last"] = "delivered"
+                    print("LIVE_RECEIPT_SETTLED", flush=True)
+                    if len(jobs)>8:
+                        WAKE.set()
                 except Exception as exc:
                     reason = str(exc) if isinstance(exc, Hold) else "Browser or network error"
                     try:
-                        gas("rail_hold", id=oid, reason=reason)
+                        gas("rail_hold", attempt=attempt, id=oid, reason=reason, lowCoin=isinstance(exc, InsufficientCoin))
                     except Exception:
                         pass
                     alert(reason, oid)
+                    if claimed and len(jobs)>1:
+                        WAKE.set()
                     STATE["last"] = "review required"
                     if claimed:
                         break
 
             if STATE["last"] in ("quote OK", "delivered"):
                 write_state(clean_state(ctx.storage_state()))
+                STATE["paused_expired"] = False
         finally:
             browser.close()
 
@@ -493,9 +549,13 @@ def keep_alive_once():
             ctx = browser.new_context(storage_state=str(SESSION), locale="pt-BR", viewport={"width": 1280, "height": 900})
             page = ctx.new_page()
             page.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
-            verify_url(page)
-            page.wait_for_timeout(2000)
-            if is_login_expired(page):
+            check_game_page(page, PAGE)
+            page.locator('#user_id, input[placeholder="User ID" i]').first.wait_for(state="visible", timeout=18000)
+            try:
+                wait_quote_login(page, PAGE)
+            except Hold as error:
+                if str(error) != "Smile login expired":
+                    raise
                 STATE["paused_expired"] = True
                 alert("Smile login expired during keep-alive (paused until new session)")
             else:
@@ -531,7 +591,7 @@ def worker():
                 batch()
             except Exception as exc:
                 STATE["last"] = "runner error"
-                print("RUNNER_ERROR:", repr(exc), flush=True)
+                print("RUNNER_ERROR:", type(exc).__name__, flush=True)
                 alert("Runner unavailable")
             finally:
                 STATE["busy"] = False
@@ -559,7 +619,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth():
             return self.reply(401, {"ok": False})
         if self.path == "/status":
-            return self.reply(200, {"ok": True, "session": SESSION.is_file(), "live": LIVE, "busy": STATE["busy"], "last": STATE["last"]})
+            return self.reply(200, {"ok": True, "version":"NV_RECEIPT_LIVE_V2", "login_paused":STATE["paused_expired"], "session": SESSION.is_file(), "live": LIVE, "busy": STATE["busy"], "last": STATE["last"]})
         return self.reply(404, {"ok": False})
 
     def do_POST(self):
@@ -602,9 +662,9 @@ if __name__ == "__main__":
             write_state(state)
             print("Loaded SMILE_COOKIES into session file", flush=True)
         except Exception as e:
-            print("Cookie load error:", e, flush=True)       
+            print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
