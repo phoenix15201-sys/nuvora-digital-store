@@ -587,7 +587,40 @@ if (
       .map(([k]) => k);
     if (stale.length) await s.delete(stale);
     const st = await s.get("state");
-    if (st && st.exp < Date.now()) await s.delete("state");
+    if (st && st.exp <= Date.now()) await s.delete("state");
+    else if (st?.step === "quote" && st.smile && st.autoCheck) {
+      await this.pollSmile(st);
+    }
+  }
+  async pollSmile(st) {
+    const s = this.s, e = this.e;
+    const {id, due, tries} = st.autoCheck;
+    if (e.LIVE !== "YES" || !/^[0-9]+$/.test(id)) return;
+    // The alarm is shared with incoming messages. Never delay a queued event.
+    const schedule = async time => s.transaction(async tx => {
+      const old = await tx.getAlarm();
+      if (old == null || time < old) await tx.setAlarm(time);
+    });
+    if (due > Date.now()) return schedule(due);
+    if ((await s.list({prefix:"event:",limit:1})).size) return schedule(Date.now()+30);
+    if (!(await post(e,"relay",{gate:true})).ok) return;
+    const current = await s.get("state");
+    if (current?.token !== st.token || !current.autoCheck || current.exp <= Date.now()) return;
+    const retry = Date.now() + (tries < 3 ? 8000 : 15000);
+    const last = tries >= 8 || retry >= st.exp - 5000;
+    await s.put("state",{...current,autoCheck:last ? null : {id,due:retry,tries:tries+1}});
+    if (!last) await schedule(retry);
+    try {
+      await this.handle({id,cb:true,text:"check:"+st.token.slice(0,16),autoQuote:true,finalPoll:last});
+    } catch (err) {
+      if (err.message === "EXPIRED") {
+        const q = await s.get("state");
+        if (q?.token === st.token) await s.delete("state");
+        await send(e,id,"Account check expired. No charge. Reopen /shop.").catch(()=>{});
+      } else if (last) {
+        await send(e,id,"Could not retrieve the result. No charge. Tap Check account.").catch(()=>{});
+      }
+    }
   }
   async relay() {
     const e = this.e,
@@ -1303,6 +1336,7 @@ if (
       await save({
         step: "quote",
         smile:!!quote.smile,
+        autoCheck:quote.smile ? {id,due:Date.now()+12000,tries:0} : null,
         item,
         token,
         session: login.session,
@@ -1314,7 +1348,7 @@ if (
           money(item.price) +
           "\n" +
           item.game_id+" ("+item.server_id+")" +
-          "\nNo charge. Check after a few seconds.",
+          (quote.smile ? "\nChecking account automatically. No charge." : "\nNo charge. Check after a few seconds."),
         [[btn("Check account", "check:" + token.slice(0, 16))], home],
       );
     }
@@ -1324,21 +1358,32 @@ if (
       if (t === "check:" + key) {
         if(!st.smile)await relay({ wake: true });
         const j = await api(e, "cf_checkout", { ...x, step: "rk_result" });
-        if (j.failed)
+        if (d.autoQuote && (st.exp <= Date.now() || (await s.get("state"))?.token !== st.token)) return;
+        if (st.smile && j.lowCoin) {
+          await reset();
+          return say("Item not available • Wallet မဖြတ်ပါ။",[home]);
+        }
+        if (j.failed) {
+          if (st.smile) await save({...st, autoCheck:null, confirm:false});
           return say("Account verification failed. No charge.", [home]);
+        }
+        if (d.autoQuote && !j.nick && !j.manualID) {
+          if (!d.finalPoll) return;
+          return say("Result delayed. No charge.", [[btn("Check","check:"+key)],home]);
+        }
         if (!j.nick && !j.manualID)
           return say("Still checking…", [[btn("Check", "check:" + key)], home]);
-        const ok = j.mode === "live" && (j.smile||(await info()).ready);
-        await save({ ...st, confirm: ok });
+        const ok = j.mode === "live" && (st.smile ? j.smile===true && !!j.nick : !j.smile && (await info()).ready);
+        await save({ ...st, autoCheck:null, confirm: ok });
         return say(
           [
             st.item.name,
             money(st.item.price),
             st.item.game_id + " (" + st.item.server_id + ")",
             j.nick || "MCGG • Verify IDs manually",
-            ok ? "Review before paying" : "Checkout unavailable • No charge",
+            ok ? (st.smile ? "Confirm Wallet to buy • Charged after verified delivery" : "Review before paying") : "Checkout unavailable • No charge",
           ].join("\n"),
-          [...(ok ? [[btn("Confirm wallet", "pay:" + key)]] : []), ...directButton(key), home],
+          [...(ok ? [[btn("Confirm wallet", "pay:" + key)]] : []), ...(st.smile ? [] : directButton(key)), home],
         );
       }
       if (t === "pay:" + key && st.confirm && (st.smile||(await info()).ready)) {
@@ -1346,6 +1391,8 @@ if (
         const j = await api(e, "cf_checkout", {
           ...x,
           step: "rk_pay",
+          confirmWallet: true,
+          receiptVersion: 2,
           confirm: true,
         });
         if(!st.smile)await relay({ wake: true });
@@ -1356,7 +1403,7 @@ if (
             "\n" +
             (j.status === "rk_declined"
               ? "Insufficient balance"
-              : "Do not pay again."),
+              : j.status==="rk_smile_wait" && st.smile ? "Processing • Wallet charged only after verified delivery. Do not pay again." : "Do not pay again."),
           [home],
         );
       }
