@@ -461,13 +461,25 @@ export class Box {
       if (me.username?.toLowerCase() !== "nuvoraa_bot")
         return resp("WRONG_BOT", 409);
       const wh = await bot(e, "getWebhookInfo", {});
-      if (wh.url && wh.url !== e.PUBLIC_URL + "/telegram")
-        return resp("OTHER_WEBHOOK", 409);
+
+const nvPublicBase = String(e.PUBLIC_URL || "").replace(/\/+$/, "");
+const nvTargetWebhook = nvPublicBase + "/telegram";
+const nvCurrentWebhook = String(wh.url || "").replace(/\/+$/, "");
+
+if (!nvPublicBase)
+  return resp("PUBLIC_URL_MISSING", 500);
+
+if (
+  nvCurrentWebhook &&
+  nvCurrentWebhook !== nvTargetWebhook &&
+  nvCurrentWebhook !== nvPublicBase
+) {
+  return resp("OTHER_WEBHOOK", 409);
       stage = "CHECK_RIKKA_LOGIN_OR_NETWORK";
       await ask(e, null);
       stage = "CHECK_WEBHOOK";
       await bot(e, "setWebhook", {
-        url: e.PUBLIC_URL + "/telegram",
+        url: nvTargetWebhook,
         secret_token: e.WEBHOOK_SECRET,
         allowed_updates: ["message", "callback_query"],
         drop_pending_updates: false,
