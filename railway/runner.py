@@ -232,7 +232,19 @@ def choose_package(page, job, target):
     return card, expected, first
 
 
-def prepare(page, job):
+def wait_quote_login(page, target):
+    # The sign-in link can flash during initial page rendering.
+    clear = 0
+    for _ in range(33):
+        check_game_page(page, target)
+        clear = 0 if is_login_expired(page) else clear + 1
+        if clear >= 5:
+            return
+        page.wait_for_timeout(250)
+    raise Hold("Smile login expired")
+
+
+def prepare(page, job, *, quote_only=False):
     game, zone = str(job["game"]), str(job["zone"])
     if not re.fullmatch(r"[1-9]\d{0,14}", game) or not re.fullmatch(r"[1-9]\d{0,7}", zone):
         raise Hold("Invalid IDs")
@@ -250,7 +262,7 @@ def prepare(page, job):
         except Exception:
             pass
 
-    if is_login_expired(page):
+    if not quote_only and is_login_expired(page):
         raise Hold("Smile login expired")
 
     user, server = unique(page.locator(user_selector)), unique(page.locator(server_selector))
@@ -267,6 +279,9 @@ def prepare(page, job):
     if job.get("nick") and nick != job["nick"]:
         raise Hold("Player name changed")
 
+    if quote_only:
+        print("QUOTE_PLAYER_VERIFIED", flush=True)
+        wait_quote_login(page, target)
     card, expected, first = choose_package(page, job, target)
     check_game_page(page, target)
     coin = unique(page.locator(".sectionNav-cartao.smilecoin"))
@@ -297,6 +312,8 @@ def prepare(page, job):
         try:
             now = snapshot()
             if now == last:
+                if quote_only and is_login_expired(page):
+                    raise Hold("Smile login expired")
                 return nick, now, buy, snapshot
             last = now
         except Hold as e:
@@ -383,9 +400,14 @@ def batch():
             page = ctx.new_page()
             for q in quotes:
                 try:
-                    nick, cost, _, _ = prepare(page, q)
-                    gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), canBuy=LIVE and MAX_COIN >= cost and not expected_package(q)[1])
+                    nick, cost, _, _ = prepare(page, q, quote_only=True)
+                    reply = gas("rail_quote_result", key=q["key"], nick=nick, cost=float(cost), canBuy=LIVE and MAX_COIN >= cost and not expected_package(q)[1])
+                    if reply.get("expired"):
+                        STATE["last"] = "quote expired"
+                        print("QUOTE_EXPIRED", flush=True)
+                        continue
                     STATE["last"] = "quote OK"
+                    print("QUOTE_RESULT_SENT", flush=True)
                 except Exception as exc:
                     reason = str(exc) if isinstance(exc, Hold) else repr(exc)
                     STATE["last"] = "quote held"
