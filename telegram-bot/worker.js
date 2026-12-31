@@ -225,6 +225,10 @@ async function directStore(s,e,q) {
   return {o};
 }
 
+function nvZoneInput(text) {
+  return text.replace(/^([1-9]\d{0,14}) *\| *([1-9]\d{0,7})$/, "$1 ($2)");
+}
+
 export default {
   async scheduled(_, e) {
     if (e.LIVE === "YES") {
@@ -997,8 +1001,7 @@ if (
             await send(e, st.channel, text);
             text = "💎 NUVORA" + (cat === i.category ? "\n" + cat : "");
           }
-          text += line;
-          cat = i.category;
+          text += line;          cat = i.category;
         }
         await send(e, st.channel, text + "\n\n@Nuvoraa_bot");
         return say("Published");
@@ -1191,9 +1194,10 @@ if (
     if(valid && st.step==="details" && !d.cb && !t.startsWith("/")) {
       const kind=manualKind(st.item);
       if(!t || t.length>180 || /^[=+@-]/.test(t) || /[\x00-\x1f]/.test(t))return say("Send one line, up to 180 characters. No passwords or OTPs.",[home]);
-      if(kind==="zone" && !/^\d{1,32}(?:\s+\d{1,32}|\s*\(\d{1,32}\))$/.test(t))return say("Enter Game ID (Server ID)",[home]);
+      const detail=kind==="zone" ? nvZoneInput(t) : t;
+      if(kind==="zone" && !/^\d{1,32}(?:\s+\d{1,32}|\s*\(\d{1,32}\))$/.test(detail))return say("Enter Game ID (Server ID) or GameID|ServerID",[home]);
       if(/pubg/i.test(st.item.category) && !/^\d{1,32}$/.test(t))return say("Enter numeric Player ID",[home]);
-      return review(st.item,t);
+      return review(st.item,detail);
     }
     if(valid && st.step==="manual" && d.cb && t==="manual:"+st.order) {
       await reset();
@@ -1249,7 +1253,7 @@ if (
           if(kind==="digital")return review(item);
           await save({step:"details",item});
           return say(item.name+" • "+money(item.price)+"\n"+({
-            zone:"Enter Game ID (Server ID)", player:"Enter Player ID",
+            zone:"Enter Game ID (Server ID) or GameID|ServerID", player:"Enter Player ID",
             fashion:"Confirm stock, size and delivery fee with support first. Enter recipient, phone and delivery address in one line.",
             other:"Enter order details or type Skip. Never send a password or OTP."
           })[kind],[home]);
@@ -1259,16 +1263,16 @@ if (
           item.name +
             " • " +
             money(item.price) +
-            "\nEnter Game ID (Server ID)\nExample 123456789 (1234)",
+            "\nEnter Game ID (Server ID) or GameID|ServerID\nExample 123456789 (1234)",
           [home],
         );
       }
     }
     if (valid && st.step === "ids" && !d.cb && !t.startsWith("/")) {
-      const m = t.match(
+      const m = nvZoneInput(t).match(
         /^([1-9]\d{0,14})(?:\s+([1-9]\d{0,7})|\s*\(([1-9]\d{0,7})\))$/,
       );
-      if (!m) return say("Use Game ID (Server ID)");
+      if (!m) return say("Use Game ID (Server ID) or GameID|ServerID");
       const item = { ...st.item, game_id: m[1], server_id: m[2] || m[3] },
         order = "WAL-"+nonce().slice(0,20).toUpperCase();
       await save({step:"choice",item,order});
