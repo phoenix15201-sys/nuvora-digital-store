@@ -462,9 +462,9 @@ export class Box {
         return resp("WRONG_BOT", 409);
       const wh = await bot(e, "getWebhookInfo", {});
 
-const nvPublicBase = String(e.PUBLIC_URL || "").replace(/\/+$/, "");
-const nvTargetWebhook = nvPublicBase + "/telegram";
-const nvCurrentWebhook = String(wh.url || "").replace(/\/+$/, "");
+      const nvPublicBase = String(e.PUBLIC_URL || "").replace(/\/+$/, "");
+      const nvTargetWebhook = nvPublicBase + "/telegram";
+      const nvCurrentWebhook = String(wh.url || "").replace(/\/+$/, "");
 
 if (!nvPublicBase)
   return resp("PUBLIC_URL_MISSING", 500);
