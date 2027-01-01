@@ -306,37 +306,114 @@ def check_coin_error(page):
         raise InsufficientCoin("Item not available")
 
 
-def prepare(page, job, *, quote_only=False, discover=False):
+def wp_history(page,previous=None):
+    # Pin the exact merchant entry recorded before Buy. Never navigate to an
+    # intermediate redirect, checkout POST, or an unrelated customer's page.
+    session=None
+    try:
+        session=page.context.new_cdp_session(page)
+        data=session.send("Page.getNavigationHistory")
+        pos=data["currentIndex"]
+        if pos<0:
+            return None
+        entries=data["entries"]
+        if previous is None:
+            entry=entries[pos]
+            if entry["url"]==PAGE and page.url==PAGE:
+                return (entry["id"],entry["url"])
+            return None
+        if pos<1 or previous!=(entries[pos-1]["id"],entries[pos-1]["url"]) or previous[1]!=PAGE:
+            return False
+        session.send("Page.navigateToHistoryEntry",{"entryId":previous[0]})
+        page.wait_for_url(PAGE,wait_until="domcontentloaded",timeout=5000)
+        check_game_page(page,PAGE)
+        print("WP_BACK_OK",flush=True)
+        return True
+    except Exception:
+        return None
+    finally:
+        if session:
+            try: session.detach()
+            except Exception: pass
+
+
+def prepare(page, job, *, quote_only=False, discover=False, previous=None):
     game, zone = str(job["game"]), str(job["zone"])
     if not re.fullmatch(r"[1-9]\d{0,14}", game) or not re.fullmatch(r"[1-9]\d{0,7}", zone):
         raise Hold("Invalid IDs")
     target = game_page(job["category"])
-    page.goto(target, wait_until="domcontentloaded", timeout=45000)
-    check_game_page(page, target)
-    user_selector = '#user_id, input[placeholder="User ID" i]'
-    server_selector = '#zone_id, input[placeholder="Zone ID" i], input[placeholder="Server ID" i]'
-    page.locator(user_selector).first.wait_for(state="visible", timeout=18000)
-
-    cancel = page.get_by_text("Cancelar", exact=True)
-    if cancel.count() == 1 and cancel.is_visible():
+    repeat=bool(previous is not None and not quote_only and target==PAGE and job.get("name")=="Weekly Pass"
+                and job.get("category")=="🌟 Special Bundle" and job.get("nick"))
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    user_selector = '#user_id, input[placeholder="User ID" i],input[name="user_id"]'
+    server_selector = '#zone_id, input[placeholder="Zone ID" i], input[placeholder="Server ID" i],input[name="zone_id"]'
+    if not quote_only and job.get("afterReceipt") is not True:
+        raise Hold("Wallet confirmation missing")
+    for attempt in range(2):
+        stage="page"
         try:
-            cancel.click(timeout=1500)
-        except Exception:
-            pass
-
-    if not quote_only:
-        if job.get("afterReceipt") is not True:
-            raise Hold("Wallet confirmation missing")
-        wait_quote_login(page, target)
-
-    user, server = unique(page.locator(user_selector)), unique(page.locator(server_selector))
-    user.fill(game)
-    server.fill(zone)
-    server.press("Tab")
-    page.wait_for_function(
-        """()=>{const x=document.querySelector('#mnickname');return x&&x.getClientRects().length&&x.innerText.trim().length>0}""",
-        timeout=22000,
-    )
+            returned=repeat and previous and not attempt and wp_history(page,previous)
+            response=None if returned else page.goto(target,wait_until="domcontentloaded",timeout=18000)
+            check_game_page(page,target)
+            if response and response.status>=400:
+                print("ACCOUNT_HTTP",response.status,flush=True)
+                if attempt==0 and response.status in (502,503,504):
+                    page.wait_for_timeout(600)
+                    continue
+                raise Hold("Game page unavailable")
+            if is_login_expired(page):
+                wait_quote_login(page,target)
+            stage="id_form"
+            page.locator(":is("+user_selector+"):visible").first.wait_for(state="visible",timeout=10000 if not attempt else 20000)
+            page.locator(":is("+server_selector+"):visible").first.wait_for(state="visible",timeout=5500)
+            cancel=page.get_by_text("Cancelar",exact=True)
+            if cancel.count()==1 and cancel.is_visible():
+                cancel.click(timeout=1800)
+            if not quote_only:
+                wait_quote_login(page,target)
+            stage="id_input"
+            user,server=unique(page.locator(user_selector)),unique(page.locator(server_selector))
+            old=(user.input_value(),server.input_value())
+            same=old==(game,zone)
+            label=page.locator("#mnickname")
+            old_nick=label.inner_text(timeout=1500).strip() if label.count()==1 and label.is_visible() else ""
+            if repeat and not same:
+                raise Hold("Weekly Pass player changed or missing on return")
+            reuse=same and bool(old_nick) and (not job.get("nick") or old_nick==job["nick"])
+            if reuse:
+                print("WP_ID_REUSED",flush=True)
+            else:
+                # A prior nickname can remain visible while Smile.One loads the new player.
+                stale=bool(old_nick and not same and any(old))
+                if not same and any(old):
+                    user.fill("",timeout=4000)
+                    server.fill("",timeout=4000)
+                if not same:
+                    user.fill(game,timeout=4000)
+                    server.fill(zone,timeout=4000)
+                else:
+                    server.focus(timeout=2000)
+                server.press("Tab",timeout=3500)
+                stage="nickname"
+                page.wait_for_function(
+                    """([prior,stale,wanted])=>{
+                        const x=document.querySelector('#mnickname');
+                        const n=x?.innerText.trim();
+                        return !!(x&&x.getClientRects().length&&n&&!/loading/i.test(n)&&
+                            (!stale||n!==prior)&&(!wanted||n===wanted));
+                    }""",arg=[old_nick,stale,job.get("nick") or ""],
+                    timeout=10000 if not attempt else 24000)
+                if not same and any(old):
+                    print("ACCOUNT_SAVED_ID_REPLACED",flush=True)
+            check_game_page(page,target)
+            if user.input_value()!=game or server.input_value()!=zone:
+                raise Hold("Player fields changed")
+            break
+        except BrowserTimeout:
+            print("ACCOUNT_TIMEOUT",stage,attempt+1,flush=True)
+            if attempt:
+                raise Hold("Account timeout at "+stage)
+            page.wait_for_timeout(500)
     nick = unique(page.locator("#mnickname")).inner_text().strip()
     if not nick or len(nick) > 80 or re.search(r"invalid|error|not found|inválido|erro|loading", nick, re.I):
         raise Hold("Player not verified")
@@ -755,12 +832,16 @@ def execute_order(page,ctx,j,attempt,progress):
     progress["count"]=len(parts)
     if multi:
         preflight(page,cost)
-        for part in {p["name"]:p for p in parts}.values():
-            prepare(page,part,quote_only=True)
+        # Repeated WP has one SKU. The first live prepare verifies it before claim.
+        if not (j["category"]=="🌟 Special Bundle" and j["name"]=="Weekly Pass"):
+            for part in {p["name"]:p for p in parts}.values():
+                prepare(page,part,quote_only=True)
     proof=dict(attempt=attempt,id=oid,name=j["name"],game=str(j["game"]),zone=str(j["zone"]),cost=float(cost))
     receipts=[]
+    wp_multi=multi and j["category"]=="🌟 Special Bundle" and j["name"]=="Weekly Pass"
+    previous=None
     for idx,part in enumerate(parts):
-        nick,unit,buy,check=prepare(page,part)
+        nick,unit,buy,check=prepare(page,part,previous=previous or False) if wp_multi and idx else prepare(page,part)
         history=history_link(page) or COIN_HISTORY
         old_balance=optional_balance(page)
         before=read_orders(ctx,history)
@@ -778,14 +859,18 @@ def execute_order(page,ctx,j,attempt,progress):
         prior=page.locator("body").inner_text()
         if SUCCESS_LINE.search(prior) or re.search(r"(?i)payment successful|purchase successful|com sucesso|bem-sucedid[oa]|id do pedido\s*:",prior):
             raise Hold("Previous receipt still visible")
+        previous=wp_history(page) if wp_multi and idx+1<len(parts) else None
+        if previous and check()!=unit:
+            raise Hold("Player or price changed")
         progress["started"]=idx+1
         print("UNIT_BUY",idx+1,"of",len(parts),flush=True)
         buy.click(timeout=8000)
         receipt=None
         evidence=""
         last_result=""
-        for _ in range(20):
-            page.wait_for_timeout(1000)
+        success_seen=0
+        for _ in range(40):
+            page.wait_for_timeout(500)
             verify_url(page)
             check_coin_error(page)
             body=page.locator("body").inner_text(timeout=4000)
@@ -794,19 +879,28 @@ def execute_order(page,ctx,j,attempt,progress):
             if BAD_RESULT.search(body):
                 raise Hold("Conflicting purchase signals")
             last_result=body
-            if SUCCESS_LINE.search(body) and not evidence:
-                evidence=body
+            if SUCCESS_LINE.search(body):
+                if not evidence:
+                    evidence=body
+                success_seen+=1
+            else:
+                success_seen=0
             try:
                 receipt=validate_receipt(body,part)
                 break
             except Hold as err:
                 if str(err)=="Conflicting purchase signals":
                     raise
+            if success_seen>=3:
+                # Success alone is never settlement. Move directly to history matching.
+                break
         evidence="\n".join((evidence,last_result))
-        for wait in (0,1500,3000,5000):
+        for wait in (0,600,1800,3600,5000):
             if wait:
                 page.wait_for_timeout(wait)
             after=read_orders(ctx,history)
+            if not after:
+                raise Hold("History not readable after Buy")
             hits=matched_orders(before,after,part)
             if hits:
                 break
@@ -814,6 +908,10 @@ def execute_order(page,ctx,j,attempt,progress):
             if hits!=[receipt]:
                 raise Hold("Receipt and history not reconciled")
         else:
+            verify_url(page)
+            final_body=page.locator("body").inner_text(timeout=3000)
+            if not re.search(r"(?i)Todos os pedidos|Order History",final_body):
+                evidence+="\n"+final_body
             new_balance=optional_balance(page) if old_balance is not None else None
             receipt=fallback(before,after,part,evidence,old_balance,new_balance)
         if receipt in receipts or not receipt:
@@ -1439,7 +1537,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 HISTORY_383 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 HISTORY_383 FAST_WP_384 BACK_WP_385 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
