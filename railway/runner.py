@@ -710,6 +710,48 @@ def topup_form(page, account, expected=""):
         return "form"
     return choices[0],visible[0]
 
+def read_brazil_balance(text):
+    # Restrict matches to a labelled balance block. Never guess from the first number.
+    text = " ".join(text.replace("\u200b","").split())
+    marker = r"(?:brasil|brazil)(?:\s*\(\s*(?:brasil|brazil)\s*\))?"
+    number = r"([0-9]{1,3}(?:\.[0-9]{3}){1,2},[0-9]{1,2}|[0-9]{1,3}(?:,[0-9]{3}){1,2}\.[0-9]{1,2}|[0-9]{1,7}(?:[.,][0-9]{1,2})?)(?![0-9.,%])"
+    sep = r"(?:\s|[:：|\-•🪙]|smile\s*coins?|coins?|moedas?){0,16}"
+    def normalized(v):
+        if "." in v and "," in v:
+            v=v.replace("." if v.rfind(",")>v.rfind(".") else ",","")
+        return v.replace(",",".")
+    values = set()
+    for m in re.finditer(r"(?i)\b(?:balance|saldo)(?:\s+(?:disponível|atual|de smile coins?))?"+sep+
+                         r"(?:"+marker+sep+r")?"+number,text):
+        values.add(normalized(m.group(1)))
+    if not values:
+        for m in re.finditer(r"(?i)\b"+marker+sep+number,text):
+            if re.search(r"(?i)balance|saldo",text[max(0,m.start()-60):m.start()]):
+                values.add(normalized(m.group(1)))
+    return next(iter(values)) if len(values)==1 else None
+
+
+def probe_activation(page,field,btn,db):
+    # Check only. Do not type, submit, navigate away or reset the attempt database.
+    amount=None
+    for _ in range(5):
+        if page.url.rstrip("/")!=ACTIVATION:
+            return "account"
+        amount=read_brazil_balance(page.locator("body").inner_text(timeout=1200))
+        if amount is not None:
+            break
+        page.wait_for_timeout(350)
+    try:
+        btn.click(trial=True,timeout=1200)
+        access="actionable"
+    except Exception:
+        access="disabled_or_obscured_while_empty"
+    print("TOPUP probe","balance_found" if amount is not None else "balance_unreadable",
+          "editable" if field.is_editable() else "not_editable",access,flush=True)
+    return {"status":"ready","balance":amount,
+            "attempts":db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]}
+
+
 def run_voucher(page, account, req, db):
     import hashlib
     started=time.monotonic()
@@ -721,16 +763,13 @@ def run_voucher(page, account, req, db):
         return form
     field,btn=form
     if req["check"]:
-        # Only inspect visible text. No submission or coupon lookup on check.
-        text=" ".join(page.locator("body").inner_text().split())
-        hit=re.search(r"(?i)(?:balance|saldo)\s*:?\s*brasil\s*\(brazil\)\s*([0-9]{1,7}(?:[.,][0-9]{1,2})?)(?![.,0-9])",text)
-        return {"status":"ready","balance":hit.group(1) if hit else None,
-                "attempts":db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]}
+        return probe_activation(page,field,btn,db)
     code=req["code"]
     digest=hashlib.sha256(code.upper().encode()).hexdigest()
     if db.execute("SELECT 1 FROM attempts WHERE digest=? OR event=?",(digest,req["update"])).fetchone():
         return "duplicate"
     field.fill(code)
+    page.wait_for_timeout(300)
     if field.input_value()!=code or page.url.rstrip("/")!=ACTIVATION:
         return "form"
     again=topup_form(page,account,code)
@@ -744,6 +783,10 @@ def run_voucher(page, account, req, db):
             return "duplicate"
     try:
         old=page.locator("body").inner_text()
+        def note_status(response):
+            if response.request.resource_type in ("xhr","fetch","document") and urlparse(response.url).hostname in ("smile.one","www.smile.one"):
+                print("TOPUP after_click_http",response.request.method,response.status,flush=True)
+        page.on("response",note_status)
         print("TOPUP submit_start",flush=True)
         btn.click(timeout=2500,no_wait_after=True)
         print("TOPUP click_returned",flush=True)
@@ -781,6 +824,59 @@ def run_voucher(page, account, req, db):
         print("TOPUP submit_uncertain",type(exc).__name__,flush=True)
     return "uncertain"
 
+COIN_HISTORY="https://www.smile.one/customer/order"
+
+def coin_read(page,account,deadline,refresh=False):
+    # Re-open via GET, never reload a POST or use a receipt's BRL value.
+    try:
+        if refresh:
+            if deadline-time.monotonic()<1:
+                return None
+            page=page.context.new_page()
+            page.goto(ACTIVATION,wait_until="domcontentloaded",timeout=min(4200,max(1,int((deadline-time.monotonic())*1000))))
+            page.wait_for_timeout(700)
+            if isinstance(topup_form(page,account),str):
+                return None
+        for url in (ACTIVATION,COIN_HISTORY):
+            if time.monotonic()>=deadline:
+                return None
+            if url==COIN_HISTORY:
+                hist=page.context.new_page()
+                hist.goto(url,wait_until="domcontentloaded",timeout=min(4000,max(1,int((deadline-time.monotonic())*1000))))
+            else:
+                hist=page
+            for _ in range(4):
+                if time.monotonic()>=deadline or hist.url.rstrip("/")!=url:
+                    return None
+                text=hist.locator("body").inner_text(timeout=800)
+                if url==COIN_HISTORY:
+                    text=re.split(r"Todos os pedidos|All orders|ID do Pedido|Order ID",text,flags=re.I)[0]
+                    if not re.search(r"(?i)cupom|coupon|recarregar|activation code|recharge",text):
+                        hist.wait_for_timeout(260)
+                        continue
+                    if any(addr.lower()!=account for addr in re.findall(r"[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}",text)):
+                        return None
+                amount=read_brazil_balance(text)
+                if amount is not None:
+                    print("COIN balance_source","history" if url==COIN_HISTORY else "activation",flush=True)
+                    return amount
+                hist.wait_for_timeout(260)
+    except Exception:
+        pass
+    return None
+
+def coin_request(page,account,req,db):
+    deadline=time.monotonic()+19
+    result=run_voucher(page,account,req,db)
+    if isinstance(result,dict):
+        if result.get("status")=="ready" and result.get("balance") is None:
+            result["balance"]=coin_read(page,account,deadline)
+        return result
+    if result in ("success","uncertain","invalid","duplicate"):
+        return {"status":result,"balance":coin_read(page,account,deadline,refresh=True)}
+    return result
+
+
 def topup_request(req):
     import sqlite3
     from playwright.sync_api import sync_playwright
@@ -801,7 +897,7 @@ def topup_request(req):
                 browser=pw.chromium.launch(headless=True)
                 try:
                     ctx=browser.new_context(storage_state=str(SESSION),locale="pt-BR",viewport={"width":1280,"height":900})
-                    return run_voucher(ctx.new_page(),account,req,db)
+                    return coin_request(ctx.new_page(),account,req,db)
                 finally:
                     browser.close()
     finally:
@@ -891,7 +987,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_DIAG CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_ADMIN_35 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
