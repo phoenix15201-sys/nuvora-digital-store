@@ -712,6 +712,7 @@ def topup_form(page, account, expected=""):
 
 def run_voucher(page, account, req, db):
     import hashlib
+    started=time.monotonic()
     page.set_default_timeout(1800)
     page.goto(ACTIVATION,wait_until="domcontentloaded",timeout=7200)
     page.wait_for_timeout(900)
@@ -720,7 +721,11 @@ def run_voucher(page, account, req, db):
         return form
     field,btn=form
     if req["check"]:
-        return "ready"
+        # Only inspect visible text. No submission or coupon lookup on check.
+        text=" ".join(page.locator("body").inner_text().split())
+        hit=re.search(r"(?i)(?:balance|saldo)\s*:?\s*brasil\s*\(brazil\)\s*([0-9]{1,7}(?:[.,][0-9]{1,2})?)(?![.,0-9])",text)
+        return {"status":"ready","balance":hit.group(1) if hit else None,
+                "attempts":db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]}
     code=req["code"]
     digest=hashlib.sha256(code.upper().encode()).hexdigest()
     if db.execute("SELECT 1 FROM attempts WHERE digest=? OR event=?",(digest,req["update"])).fetchone():
@@ -739,19 +744,41 @@ def run_voucher(page, account, req, db):
             return "duplicate"
     try:
         old=page.locator("body").inner_text()
+        print("TOPUP submit_start",flush=True)
         btn.click(timeout=2500,no_wait_after=True)
-        for _ in range(12):
-            page.wait_for_timeout(400)
-            if urlparse(page.url).netloc!="www.smile.one" or urlparse(page.url).scheme!="https":
+        print("TOPUP click_returned",flush=True)
+        deadline=min(time.monotonic()+8,started+17)
+        reason="no_result"
+        while time.monotonic()<deadline:
+            page.wait_for_timeout(350)
+            loc=urlparse(page.url)
+            if loc.netloc!="www.smile.one" or loc.scheme!="https":
+                reason="different_origin"
                 break
-            msg=page.locator("body").inner_text(timeout=1000)
+            try:
+                msg=page.locator("body").inner_text(timeout=800)
+            except Exception:
+                reason="navigation"
+                continue
             delta="\n".join(x.strip() for x in msg.splitlines() if x.strip() and x.strip() not in old)
             if re.search(r"invalid code|code (?:has been |is )?(?:already used|expired|invalid)|código (?:de ativação )?(?:inválido|expirado|já utilizado|já usado)",delta,re.I):
                 return "invalid"
-            if re.search(r"(?im)^(?:redeemed successfully|code redeemed successfully|redemption successful|recharge successful|resgate realizado com sucesso|código resgatado com sucesso|recarga efetuada com sucesso)[!. ]*$",delta):
+            if re.search(r"captcha|verification required|verificação de segurança",delta,re.I):
+                reason="verification"
+                break
+            if re.search(r"(?im)^(?:redeemed successfully|code redeemed successfully|redemption successful|recharge successful|resgate realizado com sucesso|código resgatado com sucesso|recarga efetuada com sucesso|resgate efetuado com sucesso|código de ativação resgatado com sucesso|activation code redeemed successfully)[!. ]*$",delta):
                 return "success"
-    except Exception:
-        pass
+            if re.search(r"(?im)^\s*(?:confirmar|confirm|confirm redemption|confirmar resgate)\s*$",delta):
+                reason="confirm_prompt"
+            elif re.search(r"(?i)login|sign in|entrar",delta):
+                reason="login_prompt"
+            elif delta:
+                reason="unrecognized_result"
+            elif loc.path!="/customer/activationcode":
+                reason="changed_page"
+        print("TOPUP review",reason,flush=True)
+    except Exception as exc:
+        print("TOPUP submit_uncertain",type(exc).__name__,flush=True)
     return "uncertain"
 
 def topup_request(req):
@@ -814,10 +841,15 @@ class Handler(BaseHTTPRequestHandler):
                 n=int(self.headers.get("Content-Length","0"))
                 if not 0<n<=512:
                     return self.reply(400,{"ok":False})
-                result=topup_request(json.loads(self.rfile.read(n)))
-            except Exception:
+                data=json.loads(self.rfile.read(n))
+                print("TOPUP","check" if data.get("check") else "redeem",flush=True)
+                result=topup_request(data)
+            except Exception as exc:
                 result="uncertain"
-            return self.reply(200,{"status":result})
+                print("TOPUP runner_exception",type(exc).__name__,flush=True)
+            info=result if isinstance(result,dict) else {"status":result}
+            print("TOPUP result",info["status"],flush=True)
+            return self.reply(200,info)
         if not self.auth():
             return self.reply(401, {"ok": False})
         if self.path == "/wake":
@@ -859,7 +891,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_DIAG CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
