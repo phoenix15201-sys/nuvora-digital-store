@@ -752,12 +752,57 @@ def probe_activation(page,field,btn,db):
             "attempts":db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]}
 
 
+REDEEM_CONFIRM=re.compile(r"^\s*(?:confirmar|confirm|confirm redemption|confirmar resgate)\s*$",re.I)
+
+def redeem_confirmation(page, account, code):
+    # A new, visible redemption prompt on the same activation page only.
+    if page.url.split("#")[0].rstrip("/") != ACTIVATION:
+        return None,"wrong_page"
+    candidates=[x for x in page.get_by_text(REDEEM_CONFIRM).all() if x.is_visible()]
+    if len(candidates)!=1:
+        return None,"nonunique_confirm"
+    target=candidates[0].element_handle(timeout=500)
+    if target is None:
+        return None,"prompt_changed"
+    info=target.evaluate("""el=>{
+      let dialog=el.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true],.modal,.popup,.layui-layer,.swal2-popup,.van-dialog,.el-message-box,.weui-dialog,.mint-msgbox,.ant-modal,.v-dialog');
+      for(let p=el.parentElement;!dialog && p && p!==document.body;p=p.parentElement){
+        if(/dialog|popup|modal|alert|confirm-box/i.test(p.className||"") ||
+           getComputedStyle(p).position==="fixed")dialog=p;
+      }
+      if(!dialog || dialog===document.body || dialog.querySelector('input:not([type=hidden]),textarea,iframe,select'))return null;
+      const link=el.closest('a');
+      if(link && !['','#','javascript:;','javascript:void(0)'].includes(link.getAttribute('href')||''))return null;
+      if(el.closest('[disabled],[aria-disabled=true]'))return null;
+      return [dialog.innerText,el.innerText];
+    }""")
+    if not info or not REDEEM_CONFIRM.fullmatch(info[1]):
+        return None,"unverified_dialog"
+    text=" ".join(info[0].split())
+    if re.search(r"(?i)captcha|login|sign in|entrar|payment|purchase|checkout|pagar|pagamento|compra|transfer|withdraw|send to|gift|presente|outra conta|other account|another account|senha|password|verification|already used|invalid|inválido|expirad|insufficient|failed|erro|failure|\bBRL\b|R\$",text):
+        return None,"unrelated_dialog"
+    emails=set(re.findall(r"[\w.%+-]+@[\w.-]+\.[a-zA-Z]{2,}",text.lower()))
+    if emails and emails!={account}:
+        return None,"account_mismatch"
+    if not re.search(r"(?i)\b(?:redeem|redemption|resgat\w*|ativar|activation code|código de ativação|recarga|recharge)\b",text):
+        return None,"no_redemption_context"
+    if not (emails or re.search(r"(?i)my account|your account|this account|minha conta|sua conta|esta conta|confirm redemption|confirmar resgate",text) or code in text):
+        return None,"unverified_destination"
+    return target,"verified"
+
+
 def init_recovery(db):
     # Snapshot the single pre-upgrade attempt once. Never enroll new codes.
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS legacy_retry(slot INTEGER PRIMARY KEY CHECK(slot=1),digest TEXT,event INTEGER UNIQUE)")
         db.execute("""INSERT OR IGNORE INTO legacy_retry(slot,digest)
                       SELECT 1,CASE WHEN count(*)=1 THEN min(digest) END FROM attempts""")
+
+        # One pre-upgrade, already consumed V3.6 retry. Never enroll a later retry.
+        db.execute("CREATE TABLE IF NOT EXISTS confirm_fix(slot INTEGER PRIMARY KEY CHECK(slot=1),prior INTEGER,event INTEGER UNIQUE)")
+        db.execute("""INSERT OR IGNORE INTO confirm_fix(slot,prior)
+            SELECT 1,CASE WHEN (SELECT count(*) FROM attempts)=1 THEN event END
+            FROM legacy_retry WHERE slot=1""")
 
 def run_voucher(page, account, req, db):
     import hashlib
@@ -775,11 +820,18 @@ def run_voucher(page, account, req, db):
     digest=hashlib.sha256(code.upper().encode()).hexdigest()
     init_recovery(db)
     retry=req.get("recover") is True
+    fix=False
+    if db.execute("SELECT 1 FROM confirm_fix WHERE event=?",(req["update"],)).fetchone():
+        return "duplicate"
     if retry:
         previous=db.execute("SELECT digest,event FROM legacy_retry WHERE slot=1").fetchone()
         if not previous or previous[0]!=digest or not db.execute("SELECT 1 FROM attempts WHERE digest=?",(digest,)).fetchone():
             return "ineligible"
-        if previous[1] is not None or db.execute("SELECT 1 FROM attempts WHERE event=?",(req["update"],)).fetchone():
+        if previous[1] is not None:
+            fix=db.execute("SELECT 1 FROM confirm_fix WHERE prior=? AND event IS NULL",(previous[1],)).fetchone() is not None
+            if not fix or previous[1]==req["update"]:
+                return "duplicate"
+        if db.execute("SELECT 1 FROM attempts WHERE event=?",(req["update"],)).fetchone():
             return "duplicate"
         balance=coin_read(page,account,started+11)
         if balance is None or Decimal(balance)!=Decimal("36.6"):
@@ -799,7 +851,10 @@ def run_voucher(page, account, req, db):
     if abs(time.time()-req["issued"])>90:
         return "expired"
     with db:
-        if retry:
+        if fix:
+            if not db.execute("UPDATE confirm_fix SET event=? WHERE slot=1 AND prior=? AND event IS NULL",(req["update"],previous[1])).rowcount:
+                return "duplicate"
+        elif retry:
             if not db.execute("UPDATE legacy_retry SET event=? WHERE slot=1 AND digest=? AND event IS NULL",(req["update"],digest)).rowcount:
                 return "duplicate"
         elif not db.execute("INSERT OR IGNORE INTO attempts VALUES(?,?)",(digest,req["update"])).rowcount:
@@ -810,6 +865,10 @@ def run_voucher(page, account, req, db):
             if response.request.resource_type in ("xhr","fetch","document") and urlparse(response.url).hostname in ("smile.one","www.smile.one"):
                 print("TOPUP after_click_http",response.request.method,response.status,flush=True)
         page.on("response",note_status)
+        if any(x.is_visible() for x in page.get_by_text(REDEEM_CONFIRM).all()):
+            print("TOPUP preexisting_prompt",flush=True)
+            return "uncertain"
+        confirmed=False
         print("TOPUP submit_start",flush=True)
         btn.click(timeout=2500,no_wait_after=True)
         print("TOPUP click_returned",flush=True)
@@ -834,8 +893,20 @@ def run_voucher(page, account, req, db):
                 break
             if re.search(r"(?im)^(?:redeemed successfully|code redeemed successfully|redemption successful|recharge successful|resgate realizado com sucesso|código resgatado com sucesso|recarga efetuada com sucesso|resgate efetuado com sucesso|código de ativação resgatado com sucesso|activation code redeemed successfully)[!. ]*$",delta):
                 return "success"
-            if re.search(r"(?im)^\s*(?:confirmar|confirm|confirm redemption|confirmar resgate)\s*$",delta):
-                reason="confirm_prompt"
+            if any(x.is_visible() for x in page.get_by_text(REDEEM_CONFIRM).all()):
+                if confirmed:
+                    reason="confirm_still_visible"
+                    continue
+                target,reason=redeem_confirmation(page,account,code)
+                if target is None:
+                    continue
+                confirmed=True
+                print("TOPUP confirm_start",flush=True)
+                target.click(timeout=1800,no_wait_after=True)
+                print("TOPUP confirm_returned",flush=True)
+                reason="after_confirm"
+                deadline=min(time.monotonic()+7,started+17)
+                continue
             elif re.search(r"(?i)login|sign in|entrar",delta):
                 reason="login_prompt"
             elif delta:
@@ -1013,7 +1084,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_RETRY_36 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_CONFIRM_362 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
