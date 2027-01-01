@@ -221,9 +221,7 @@ def card_matches(card, expected):
     return (diamond_pair(title) or compact_label(title)) in expected
 
 
-def choose_package(page, job, target):
-    check_game_page(page, target)
-    expected, first = expected_package(job)
+def current_card(page, expected):
     cards = [c for c in page.locator("li:has(h3)").all()
              if c.is_visible() and card_matches(c, expected)]
     if len(cards) != 1:
@@ -231,6 +229,54 @@ def choose_package(page, job, target):
     card = cards[0]
     if not card.is_enabled() or card.get_attribute("aria-disabled") == "true":
         raise Hold("Package unavailable")
+    return card
+
+
+def wp_selected(card):
+    # A positive marker must belong to the identified tile. Ignore decoration
+    # outside the tile, and reject conflicting options in the same package list.
+    return card.evaluate("""e=>{
+      const yes='.active,.selected,.checked,.current,[aria-checked=true],[aria-selected=true],[aria-pressed=true],input[type=radio]:checked';
+      const marked=x=>x.matches(yes)||[...x.querySelectorAll(yes)].some(y=>
+        y.closest('li')===x && (y.matches('input[type=radio]:checked')||y.getClientRects().length));
+      if(e.matches('[aria-disabled=true],[aria-selected=false],[aria-checked=false],[aria-pressed=false]'))return false;
+      return marked(e)&&![...e.parentElement.children].some(x=>x!==e&&x.matches('li')&&
+        x.getClientRects().length&&x.querySelector('h3')&&marked(x));
+    }""")
+
+
+def ensure_wp(page, target, expected, stage):
+    # Retry only a product selector, never a purchase. Resolve by title again
+    # since the page can reorder package cards during a payment method change.
+    for attempt in range(3):
+        check_game_page(page,target)
+        card=current_card(page,expected)
+        if not wp_selected(card):
+            if attempt==2:
+                break
+            control=card if attempt==0 else card.locator('h3')
+            if control.evaluate("e=>!!e.closest('a,form button,.Nav-btn,[type=submit]')"):
+                raise Hold("Unexpected package control")
+            control.click(timeout=4000)
+        stable=0
+        for _ in range(10):
+            page.wait_for_timeout(150)
+            check_game_page(page,target)
+            card=current_card(page,expected)
+            stable=stable+1 if wp_selected(card) else 0
+            if stable>=2:
+                print("WP_SELECTED",stage,flush=True)
+                return card
+    print("WP_SELECTION_FAILED",stage,flush=True)
+    raise Hold("Weekly Pass selection not confirmed: "+stage)
+
+
+def choose_package(page, job, target):
+    check_game_page(page, target)
+    expected, first = expected_package(job)
+    if target==PAGE and expected==WEEK:
+        return ensure_wp(page,target,expected,"before_coin"),expected,first
+    card=current_card(page,expected)
     card.click(timeout=7000)
     return card, expected, first
 
@@ -305,7 +351,13 @@ def prepare(page, job, *, quote_only=False, discover=False):
     coin = unique(page.locator(".sectionNav-cartao.smilecoin"))
     # Require the selected payment tile to change, stay unique, and match both prices.
     before_bur = coin.evaluate("e => e.classList.contains('bur')")
-    coin.click(timeout=7000)
+    weekly=target==PAGE and expected==WEEK
+    if not weekly or not (before_bur or selected(coin)):
+        coin.click(timeout=7000)
+    if weekly:
+        check_coin_error(page)
+        card=ensure_wp(page,target,expected,"after_coin")
+        coin=unique(page.locator(".sectionNav-cartao.smilecoin"))
     check_coin_error(page)
     price = coin.locator(".cartao-price.spec-price")
     buy = unique(page.locator(".Nav-btn").filter(has_text=re.compile(r"Comprar agora|Buy now", re.I)))
@@ -320,7 +372,10 @@ def prepare(page, job, *, quote_only=False, discover=False):
         check_game_page(page, target)
         if user.input_value() != game or server.input_value() != zone or page.locator("#mnickname").inner_text().strip() != nick:
             raise Hold("Player fields changed")
-        if not selected(card):
+        if weekly:
+            if not wp_selected(current_card(page,expected)) or not wp_selected(card):
+                raise Hold("Weekly Pass changed after selection")
+        elif not selected(card):
             raise Hold("Package selection not confirmed")
         if not coin.evaluate("""e => e.matches('.sectionNav-cartao.smilecoin') &&
               !e.matches('[aria-disabled=true],[aria-checked=false],[aria-selected=false],[aria-pressed=false]') &&
@@ -329,7 +384,7 @@ def prepare(page, job, *, quote_only=False, discover=False):
                       x.querySelector('input:checked')))"""):
             raise Hold("Ambiguous payment method")
         if not selected(coin):
-            if before_bur or not coin.evaluate("""e => {
+            if (before_bur and not weekly) or not coin.evaluate("""e => {
                 const marked = [...document.querySelectorAll('.sectionNav-cartao.bur')];
                 return e.matches('.sectionNav-cartao.smilecoin.bur') &&
                   marked.length === 1 && marked[0] === e &&
@@ -688,6 +743,7 @@ def execute_order(page,ctx,j,attempt,progress):
         if SUCCESS_LINE.search(prior) or re.search(r"(?i)payment successful|purchase successful|com sucesso|bem-sucedid[oa]|id do pedido\s*:",prior):
             raise Hold("Previous receipt still visible")
         progress["started"]=idx+1
+        print("UNIT_BUY",idx+1,"of",len(parts),flush=True)
         buy.click(timeout=8000)
         receipt=None
         evidence=""
@@ -730,6 +786,7 @@ def execute_order(page,ctx,j,attempt,progress):
         progress["done"]=len(receipts)
         if multi and not gas("part_done",**proof,index=idx,sn=receipt,receiptVerified=True).get("recorded"):
             raise Hold("Part not recorded")
+        print("UNIT_VERIFIED",idx+1,"of",len(parts),flush=True)
     proof.update(sn=receipts[-1],confirm=True,receiptVerified=True,serials=receipts)
     try:
         result=gas("finish",**proof)
@@ -1344,7 +1401,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
