@@ -724,7 +724,7 @@ def execute_order(page,ctx,j,attempt,progress):
             for part in {p["name"]:p for p in parts}.values():
                 prepare(page,part,quote_only=True)
     start=j.get("resumeAt",0)
-    if type(start) is not int or start not in (0,1,2) or (start and
+    if type(start) is not int or start not in (0,1,2,3) or (start and
         (oid!="W7709C32BABB84290" or len(parts)!=5 or j["name"]!="Weekly Pass" or
          str(j["game"])!="726802230" or str(j["zone"])!="8903")):
         raise Hold("Invalid resume request")
@@ -734,8 +734,8 @@ def execute_order(page,ctx,j,attempt,progress):
     last_balance=None
     wp_multi=multi and j["category"]=="🌟 Special Bundle" and j["name"]=="Weekly Pass"
     fast=wp_multi and j.get("wpBatch")==389
-    if oid=="W7709C32BABB84290" and (start!=2 or not fast):
-        raise Hold("Need Apps Script 389 and confirmed WP offset 2")
+    if oid=="W7709C32BABB84290" and (start!=3 or not fast or j.get("recoveryVersion")!=392):
+        raise Hold("Need Apps Script 392 and confirmed WP offset 3")
     previous=None
     for idx,part in enumerate(parts[start:],start):
         nick,unit,buy,check=prepare(page,part,previous=previous or False) if wp_multi and idx>start else prepare(page,part)
@@ -904,6 +904,12 @@ def keep_alive_once():
                 alert("Smile login expired during keep-alive (paused until new session)")
             else:
                 STATE["paused_expired"] = False
+                account=os.getenv("SMILE_TOPUP_EMAIL","").strip().lower()
+                if account:
+                    page.goto(ACTIVATION,wait_until="domcontentloaded",timeout=7200)
+                    if not wait_activation(page,account):
+                        print("ACCOUNT_390 keep_alive_not_saved",flush=True)
+                        return
                 write_state(clean_state(ctx.storage_state()))
                 print("Keep-alive OK: session refreshed", flush=True)
         except Exception as exc:
@@ -945,16 +951,49 @@ def worker():
 # Owner voucher redemption, independent of checkout and wallet accounting.
 ACTIVATION = "https://www.smile.one/customer/activationcode"
 
+def activation_status(page,account):
+    url=urlparse(page.url)
+    if url.scheme!="https" or url.netloc!="www.smile.one":
+        return "unexpected_origin"
+    if "login" in url.path.lower() or "signin" in url.path.lower():
+        return "login_required"
+    if url.path.rstrip("/")!="/customer/activationcode":
+        return "unexpected_path"
+    text=page.locator("body").inner_text(timeout=1500)
+    # Inline controls can join the email with button text in innerText.
+    labels=page.locator("body").evaluate("""el=>{
+      const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT), out=[];
+      while(w.nextNode()){const n=w.currentNode;
+        if(n.nodeValue.includes('@') && n.parentElement.getClientRects().length) out.push(n.nodeValue);
+      }return out.join(' ');
+    }""")
+    mails=set(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",labels.lower()))
+    for value in page.locator("input:visible").evaluate_all("xs=>xs.map(x=>x.value)"):
+        if "@" in value:
+            mails.add(value.strip().lower())
+    if not mails:
+        return "identity_missing"
+    if mails!={account}:
+        return "multiple_identities" if len(mails)>1 else "email_mismatch"
+    if not re.search(r"\b(?:brasil|brazil)\b", text,re.I):
+        return "region_missing"
+    return "verified"
+
+def wait_activation(page,account):
+    for n in range(13):
+        status=activation_status(page,account)
+        if status=="verified":
+            return True
+        if status not in ("identity_missing","region_missing") or n==12:
+            break
+        page.wait_for_timeout(300)
+    print("ACCOUNT_390",status,flush=True)
+    return False
+
 def topup_form(page, account, expected=""):
-    if page.url.split("#")[0].rstrip("/") != ACTIVATION:
+    if activation_status(page,account)!="verified" or (expected and page.url.split("#")[0].rstrip("/")!=ACTIVATION):
         return "account"
-    text = page.locator("body").inner_text(timeout=1500)
-    mails = set(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",text.lower()))
-    for v in page.locator("input:visible").evaluate_all("xs=>xs.map(x=>x.value)"):
-        if "@" in v:
-            mails.add(v.strip().lower())
-    if mails != {account} or not re.search(r"\b(?:brasil|brazil)\b", text, re.I):
-        return "account"
+    text=page.locator("body").inner_text(timeout=1500)
     if not re.search(r"activation code|código de ativação|redeem code",text,re.I):
         return "form"
     fields = page.locator('input:is(:not([type]),[type=text],[type=tel],[type=number],[type=password]):visible:enabled:not([readonly]),textarea:visible:enabled:not([readonly])')
@@ -991,7 +1030,7 @@ def probe_activation(page,field,btn,db):
     # Check only. Do not type, submit, navigate away or reset the attempt database.
     amount=None
     for _ in range(5):
-        if page.url.rstrip("/")!=ACTIVATION:
+        if page.url.split("#")[0].split("?")[0].rstrip("/")!=ACTIVATION:
             return "account"
         amount=read_brazil_balance(page.locator("body").inner_text(timeout=1200))
         if amount is not None:
@@ -1102,13 +1141,18 @@ def run_voucher(page, account, req, db, evidence=None):
     started=time.monotonic()
     page.set_default_timeout(1800)
     page.goto(ACTIVATION,wait_until="domcontentloaded",timeout=7200)
-    page.wait_for_timeout(900)
-    form = topup_form(page,account)
+    if not wait_activation(page,account):
+        return "account"
+    for attempt in range(6):
+        form=topup_form(page,account)
+        if form!="form": break
+        page.wait_for_timeout(250)
     if isinstance(form,str):
         return form
     field,btn=form
     if req["check"]:
         return probe_activation(page,field,btn,db)
+    if page.url.split("#")[0].rstrip("/")!=ACTIVATION: return "account"
     code=req["code"]
     digest=hashlib.sha256(code.upper().encode()).hexdigest()
     init_recovery(db)
@@ -1228,44 +1272,79 @@ def run_voucher(page, account, req, db, evidence=None):
 
 COIN_HISTORY="https://www.smile.one/customer/order"
 
-def coin_read(page,account,deadline,refresh=False):
-    # Re-open via GET, never reload a POST or use a receipt's BRL value.
+def saldo_header(text):
+    # Only the current balance label above order cards. No receipt values.
+    header=re.split(r"(?i)todos os pedidos|all orders|id do pedido|order id|order time|uid/email|status\s*:",text,1)[0]
+    header=" ".join(header.replace("\u200b","").split())
+    if len(re.findall(r"(?i)\bsaldo\b",header))!=1:
+        return None
+    match=re.search(r"(?i)\bsaldo\s*[:：]?\s*(?:(?:smile\s*coin(?:\s*icon)?|🪙)\s*)?([0-9]{1,7}(?:[.,][0-9]{1,2})?)(?![\w.,%])",header)
+    if not match or re.search(r"^\s*%",header[match.end():]):
+        return None
+    return match[1].replace(",",".")
+
+
+def order_balance(page,deadline):
+    # Same browser context as the verified Smile account. This reads money only.
+    if deadline-time.monotonic()<1:
+        return None
+    hist=page.context.new_page()
     try:
-        if refresh:
+        hist.goto(COIN_HISTORY,wait_until="domcontentloaded",timeout=min(4200,max(1,int((deadline-time.monotonic())*1000))))
+        last=None
+        for _ in range(8):
+            if time.monotonic()>=deadline:
+                break
+            if hist.url.split("#")[0].split("?")[0].rstrip("/")!=COIN_HISTORY:
+                print("SALDO_391 order_redirect",flush=True)
+                return None
+            val=saldo_header(hist.locator("body").inner_text(timeout=900))
+            if val is not None and val==last:
+                print("COIN balance_source saldo_header",flush=True)
+                return val
+            last=val
+            hist.wait_for_timeout(200)
+    except Exception as err:
+        print("SALDO_391 order_read",type(err).__name__,flush=True)
+    finally:
+        hist.close()
+    return None
+
+
+def coin_read(page,account,deadline,refresh=False):
+    # Authenticate separately. Saldo, UID and order data never establish identity.
+    auth=None
+    try:
+        if refresh or page.url.split("#")[0].split("?")[0].rstrip("/")!=ACTIVATION:
             if deadline-time.monotonic()<1:
                 return None
-            page=page.context.new_page()
-            page.goto(ACTIVATION,wait_until="domcontentloaded",timeout=min(4200,max(1,int((deadline-time.monotonic())*1000))))
-            page.wait_for_timeout(700)
-            if isinstance(topup_form(page,account),str):
-                return None
-        for url in (ACTIVATION,COIN_HISTORY):
-            if time.monotonic()>=deadline:
-                return None
-            if url==COIN_HISTORY:
-                hist=page.context.new_page()
-                hist.goto(url,wait_until="domcontentloaded",timeout=min(4000,max(1,int((deadline-time.monotonic())*1000))))
-            else:
-                hist=page
-            for _ in range(4):
-                if time.monotonic()>=deadline or hist.url.rstrip("/")!=url:
-                    return None
-                text=hist.locator("body").inner_text(timeout=800)
-                if url==COIN_HISTORY:
-                    text=re.split(r"Todos os pedidos|All orders|ID do Pedido|Order ID",text,flags=re.I)[0]
-                    if not re.search(r"(?i)cupom|coupon|recarregar|activation code|recharge",text):
-                        hist.wait_for_timeout(260)
-                        continue
-                    if any(addr.lower()!=account for addr in re.findall(r"[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}",text)):
-                        return None
-                amount=read_brazil_balance(text)
-                if amount is not None:
-                    print("COIN balance_source","saldo_header" if url==COIN_HISTORY else "activation",flush=True)
-                    return amount
-                hist.wait_for_timeout(260)
-    except Exception:
-        pass
-    return None
+            auth=page.context.new_page()
+            auth.goto(ACTIVATION,wait_until="domcontentloaded",timeout=min(4200,max(1,int((deadline-time.monotonic())*1000))))
+            page=auth
+        if not wait_activation(page,account):
+            return None
+        value=order_balance(page,deadline)
+        if activation_status(page,account)!="verified":
+            print("SALDO_391 identity_changed",flush=True)
+            return None
+        if value is not None:
+            return value
+        if time.monotonic()>=deadline:
+            return None
+        # Refresh the balance on a fresh GET, never reload a redemption POST.
+        if not auth and page.url.split("#")[0].rstrip("/")!=ACTIVATION:
+            return None
+        value=read_brazil_balance(page.locator("body").inner_text(timeout=1000))
+        if value is not None:
+            print("COIN balance_source activation",flush=True)
+        return value
+    except Exception as err:
+        print("SALDO_391 read_error",type(err).__name__,flush=True)
+        return None
+    finally:
+        if auth is not None:
+            auth.close()
+
 
 def reconcile_coin(result, after, evidence):
     report={"status":result,"balance":after}
@@ -1281,9 +1360,12 @@ def reconcile_coin(result, after, evidence):
 def coin_request(page,account,req,db):
     deadline=time.monotonic()+19
     evidence={}
+    if req.get("check") is True and req.get("balanceOnly") is True:
+        value=coin_read(page,account,deadline,refresh=True)
+        return {"status":"ready","balance":value} if value is not None else "balance_unavailable"
     result=run_voucher(page,account,req,db,evidence)
     if isinstance(result,dict):
-        if result.get("status")=="ready" and result.get("balance") is None:
+        if result.get("status")=="ready":
             result["balance"]=coin_read(page,account,deadline)
         return result
     if result in ("success","uncertain","invalid","duplicate"):
@@ -1405,7 +1487,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 BALANCE_388 AUTO_389 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 BALANCE_388 AUTO_389 ACCOUNT_390 SALDO_391 WP_392 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
