@@ -362,6 +362,38 @@ function nvZoneInput(text) {
   return text.replace(/^([1-9]\d{0,14}) *\| *([1-9]\d{0,7})$/, "$1 ($2)");
 }
 
+// Intercept before Durable Object event storage. Never echo voucher contents.
+async function topUp(e,m,uid,update){
+  const reply=text=>send(e,uid,text).catch(()=>{});
+  const erase=bot(e,"deleteMessage",{chat_id:uid,message_id:m.message_id}).catch(()=>null);
+  if(uid!==owner(e))return reply("Owner only.");
+  const match=/^\.top-up[ \t]+([a-z0-9_-]{4,128})$/i.exec(m.text.trim());
+  if(!match||m.forward_origin||m.via_bot||m.is_automatic_forward)return reply("Send directly • .top-up check or .top-up CODE");
+  const code=match[1], check=code.toLowerCase()==="check";
+  if(Math.abs(Date.now()/1000-Number(m.date))>90||!Number.isSafeInteger(m.date))return reply("Expired message. Check Smile.One history.");
+  const base=String(e.NV_RAIL_URL||"").replace(/\/$/,"");
+  if(!/^https:\/\/[a-z0-9-]+\.up\.railway\.app$/i.test(base)||!/^[a-f0-9]{64}$/.test(e.NV_TOPUP_KEY||""))return reply("Check NV_RAIL_URL and NV_TOPUP_KEY.");
+  if(!await erase)return reply("Could not delete the message. Remove it manually. No submission.");
+  const states=new Map([
+    ["ready","✅ Smile.One • Brazil account and Redeem button verified. No code submitted."],
+    ["success","✅ Smile Coin recharge confirmed."],
+    ["busy","Runner busy. Nothing submitted for this request."],
+    ["disabled","Check Railway top-up key, account and volume settings."],
+    ["account","Login or account mismatch. No submission."],
+    ["form","Redeem form not verified. No submission."],
+    ["invalid","Smile.One rejected this code. Check validity and history."],
+    ["duplicate","Submission already attempted. Check Smile.One before any further action."],
+    ["expired","Expired request. Check Smile.One history."]
+  ]);
+  const uncertain="⚠️ Recharge not confirmed. Check Smile.One balance and history. Do not resend.";
+  try{
+    const r=await fetch(base+"/top-up",{method:"POST",redirect:"error",headers:{"Authorization":"Bearer "+e.NV_TOPUP_KEY,"Content-Type":"application/json"},
+      body:JSON.stringify({check,code:check?"":code,update,issued:m.date}),signal:AbortSignal.timeout(21000)});
+    const j=await r.json();
+    return reply(r.ok?(states.get(j.status)||uncertain):r.status===401?"Check NV_TOPUP_KEY.":uncertain);
+  }catch{return reply(uncertain)}
+}
+
 export default {
   async scheduled(_, e) {
     if (e.LIVE === "YES") {
@@ -426,6 +458,10 @@ export default {
     if (e.LIVE !== "YES") return resp();
     if (!(await post(e, "relay", { gate: true })).ok)
       return resp("Paused", 503);
+    if(!q&&/^\.top-up(?:\s|$)/i.test((m.text||"").trim())){
+      ctx.waitUntil(topUp(e,m,String(f.id),u.update_id).catch(()=>{}));
+      return resp("OK");
+    }
     if (q)
       ctx.waitUntil(
         bot(e, "answerCallbackQuery", { callback_query_id: q.id }).catch(
@@ -954,7 +990,7 @@ if (
       try{const j=await api(e,"nv_backup");return say("Saved "+j.name);}
       catch{return say("Check Drive and backup permissions. Backup cooldown is 10 minutes.");}
     }
-    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3.2 • Online");
+    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3.3 • Online");
     if(admin&&cmd==="/pricehelp")return say("/bulkadd Category\nItem | 7300\nItem 2 | 14500\n\n/bulkcoin Category\nItem | 71.3\nItem 2 | 141.5\n\n/setprice Category | Item | 7300\n/setcoin PRODUCT_ID 71.3\n/raise Category | 5\n/addprice Category | -300\n/delitem PRODUCT_ID • hide only\n/showitem PRODUCT_ID\n/delcat Category • hide category\n/showcat Category • reactivate all items");
     if(isOwner&&cmd==="/settings")return say("/setpay payment details\n/setwelcome welcome message\n/addadmin TelegramID\n/removeadmin TelegramID\n/admins\n/setcatphoto Category (photo caption)\n/delcatphoto Category\n/needid Category | yes or no (manual products only)");
     if(isOwner&&cmd==="/admins")return say("Owner "+owner(e)+"\nAdmins "+[...new Set([...(e.ADMIN_IDS||"").split(",").map(x=>x.trim()),...(prefs.added||[])])].filter(x=>x&&x!==id&&nvStaff(e,x,prefs)).join(", "));
