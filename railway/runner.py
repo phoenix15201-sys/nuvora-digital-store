@@ -754,7 +754,7 @@ def probe_activation(page,field,btn,db):
 
 REDEEM_CONFIRM=re.compile(r"^\s*(?:confirmar|confirm|confirm redemption|confirmar resgate)\s*$",re.I)
 
-def redeem_confirmation(page, account, code):
+def redeem_confirmation(page, account, code, recovery300=False):
     # A new, visible redemption prompt on the same activation page only.
     if page.url.split("#")[0].rstrip("/") != ACTIVATION:
         return None,"wrong_page"
@@ -770,6 +770,11 @@ def redeem_confirmation(page, account, code):
         if(/dialog|popup|modal|alert|confirm-box/i.test(p.className||"") ||
            getComputedStyle(p).position==="fixed")dialog=p;
       }
+      if(dialog && !/moeda\\s*smile/i.test(dialog.innerText)){
+        for(let p=dialog.parentElement;p&&p!==document.body;p=p.parentElement){
+          if(/moeda\\s*smile/i.test(p.innerText) && /want to reload/i.test(p.innerText)){dialog=p;break;}
+        }
+      }
       if(!dialog || dialog===document.body || dialog.querySelector('input:not([type=hidden]),textarea,iframe,select'))return null;
       const link=el.closest('a');
       if(link && !['','#','javascript:;','javascript:void(0)'].includes(link.getAttribute('href')||''))return null;
@@ -784,6 +789,31 @@ def redeem_confirmation(page, account, code):
     emails=set(re.findall(r"[\w.%+-]+@[\w.-]+\.[a-zA-Z]{2,}",text.lower()))
     if emails and emails!={account}:
         return None,"account_mismatch"
+    # Match the complete text of the Brazil reload dialog, ignoring layout spacing.
+    if recovery300 or re.search(r"moeda\s*smile|reload|recharging",text,re.I):
+        compact=re.sub(r"\s+","",text).lower().replace("（","(").replace("）",")")
+        match=re.fullmatch(
+            r"([1-9][0-9]{0,6})moedasmilethecurrencyyouareabouttoexchangeis"
+            r"smilecoin-brasil\(brazil\)\.thiscurrencycanonlybeusedinbrasil\(brazil\)\."
+            r"afterrecharging,checkyourcurrentbalanceattheusercenter\."
+            r"areyousureyouwanttoreload\?confirmarcancel",compact)
+        if not match or info[1].strip().lower()!="confirmar":
+            return None,"unverified_brazil_prompt"
+        if recovery300 and match[1]!="300":
+            return None,"amount_mismatch"
+        if not target.evaluate("""el=>{
+          for(let p=el.parentElement;p&&p!==document.body;p=p.parentElement){
+            if(/moeda\\s*smile/i.test(p.innerText)){
+              const hits=[...p.querySelectorAll('*')].filter(x=>x.getClientRects().length && x.innerText?.trim().toLowerCase()==='cancel');
+              return hits.some(x=>!x.contains(el)&&!el.contains(x));
+            }
+          }
+          return false;
+        }"""):
+            return None,"cancel_missing"
+        if isinstance(topup_form(page,account,code),str):
+            return None,"account_or_code_changed"
+        return target,"verified_brazil_reload"
     if not re.search(r"(?i)\b(?:redeem|redemption|resgat\w*|ativar|activation code|código de ativação|recarga|recharge)\b",text):
         return None,"no_redemption_context"
     if not (emails or re.search(r"(?i)my account|your account|this account|minha conta|sua conta|esta conta|confirm redemption|confirmar resgate",text) or code in text):
@@ -804,6 +834,11 @@ def init_recovery(db):
             SELECT 1,CASE WHEN (SELECT count(*) FROM attempts)=1 THEN event END
             FROM legacy_retry WHERE slot=1""")
 
+        db.execute("CREATE TABLE IF NOT EXISTS br_dialog_recovery(slot INTEGER PRIMARY KEY CHECK(slot=1),prior INTEGER,event INTEGER UNIQUE)")
+        db.execute("""INSERT OR IGNORE INTO br_dialog_recovery(slot,prior)
+            SELECT 1,CASE WHEN (SELECT count(*) FROM attempts)=1 THEN event END
+            FROM confirm_fix WHERE slot=1""")
+
 def run_voucher(page, account, req, db):
     import hashlib
     started=time.monotonic()
@@ -821,6 +856,9 @@ def run_voucher(page, account, req, db):
     init_recovery(db)
     retry=req.get("recover") is True
     fix=False
+    recovery300=False
+    if db.execute("SELECT 1 FROM br_dialog_recovery WHERE event=?",(req["update"],)).fetchone():
+        return "duplicate"
     if db.execute("SELECT 1 FROM confirm_fix WHERE event=?",(req["update"],)).fetchone():
         return "duplicate"
     if retry:
@@ -829,7 +867,10 @@ def run_voucher(page, account, req, db):
             return "ineligible"
         if previous[1] is not None:
             fix=db.execute("SELECT 1 FROM confirm_fix WHERE prior=? AND event IS NULL",(previous[1],)).fetchone() is not None
-            if not fix or previous[1]==req["update"]:
+            if not fix:
+                recovery300=db.execute("""SELECT 1 FROM br_dialog_recovery a JOIN confirm_fix b ON a.prior=b.event
+                    WHERE a.event IS NULL AND b.prior=?""",(previous[1],)).fetchone() is not None
+            if not (fix or recovery300) or previous[1]==req["update"]:
                 return "duplicate"
         if db.execute("SELECT 1 FROM attempts WHERE event=?",(req["update"],)).fetchone():
             return "duplicate"
@@ -851,7 +892,10 @@ def run_voucher(page, account, req, db):
     if abs(time.time()-req["issued"])>90:
         return "expired"
     with db:
-        if fix:
+        if recovery300:
+            if not db.execute("UPDATE br_dialog_recovery SET event=? WHERE slot=1 AND event IS NULL AND prior IS NOT NULL",(req["update"],)).rowcount:
+                return "duplicate"
+        elif fix:
             if not db.execute("UPDATE confirm_fix SET event=? WHERE slot=1 AND prior=? AND event IS NULL",(req["update"],previous[1])).rowcount:
                 return "duplicate"
         elif retry:
@@ -897,7 +941,7 @@ def run_voucher(page, account, req, db):
                 if confirmed:
                     reason="confirm_still_visible"
                     continue
-                target,reason=redeem_confirmation(page,account,code)
+                target,reason=redeem_confirmation(page,account,code,recovery300)
                 if target is None:
                     continue
                 confirmed=True
@@ -905,7 +949,7 @@ def run_voucher(page, account, req, db):
                 target.click(timeout=1800,no_wait_after=True)
                 print("TOPUP confirm_returned",flush=True)
                 reason="after_confirm"
-                deadline=min(time.monotonic()+7,started+17)
+                deadline=min(time.monotonic()+5,started+15)
                 continue
             elif re.search(r"(?i)login|sign in|entrar",delta):
                 reason="login_prompt"
@@ -1084,7 +1128,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_CONFIRM_362 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BR_363 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
