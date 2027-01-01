@@ -664,7 +664,7 @@ def optional_balance(page):
                 try: tab.close()
                 except Exception: pass
 
-def debit_proof(page, before, unit):
+def debit_proof(page, before, unit, defer=False):
     # Read only the account balance. Do not refresh or submit the purchase page.
     if before is None or before < unit:
         raise Hold("Missing pre-purchase balance")
@@ -695,6 +695,8 @@ def debit_proof(page, before, unit):
         if signal=="pending":
             print("RESULT_WAIT",signal,flush=True)
             continue
+        if defer and signal=="success" and urlparse(page.url).path.startswith("/message/") and SUCCESS_LINE.search(page.locator("body").inner_text(timeout=2500)):
+            return None,"success"
         after=optional_balance(page)
         if after is None or after==before:
             continue
@@ -731,10 +733,15 @@ def execute_order(page,ctx,j,attempt,progress):
     proofs=[]
     last_balance=None
     wp_multi=multi and j["category"]=="🌟 Special Bundle" and j["name"]=="Weekly Pass"
+    fast=wp_multi and j.get("wpBatch")==389
+    if oid=="W7709C32BABB84290" and (start!=2 or not fast):
+        raise Hold("Need Apps Script 389 and confirmed WP offset 2")
     previous=None
     for idx,part in enumerate(parts[start:],start):
         nick,unit,buy,check=prepare(page,part,previous=previous or False) if wp_multi and idx>start else prepare(page,part)
-        before=optional_balance(page)
+        if idx==start:
+            initial=optional_balance(page)
+        before=(initial-sum(amount(x["cost"]) for x in parts[start:idx])) if fast and initial is not None else (initial if idx==start else optional_balance(page))
         if before is None or not before.is_finite() or unit!=amount(part["cost"]):
             raise Hold("Cannot verify price or balance")
         if last_balance is not None and before!=last_balance:
@@ -759,18 +766,27 @@ def execute_order(page,ctx,j,attempt,progress):
         progress["started"]=idx+1
         print("UNIT_BUY",idx+1,"of",len(parts),flush=True)
         buy.click(timeout=8000)
-        after,signal=debit_proof(page,before,unit)
+        if fast:
+            after,signal=debit_proof(page,initial,sum(amount(x["cost"]) for x in parts[start:idx+1]),idx+1<len(parts))
+        else:
+            after,signal=debit_proof(page,before,unit)
         last_balance=after
         for label,key in [(r"(?:UID/Email|User ID|Game ID)","game"),(r"(?:Server ID|Zone ID|ID do servidor)","zone")]:
             vals=re.findall(r"(?im)^\s*"+label+r"\s*[:#]\s*(\d+)",page.locator("body").inner_text(timeout=2000))
             if vals and set(vals)!={str(part[key])}:
                 raise Hold("Result player mismatch")
         entry=dict(index=idx,before=str(before),after=str(after),signal=signal)
+        if fast:
+            entry=dict(index=idx,initial=str(initial),observed=None if after is None else str(after),signal=signal)
         proofs.append(entry)
         if multi and not gas("part_done",**proof,index=idx,coinProof=entry).get("recorded"):
             raise Hold("Debit not recorded")
         progress["done"]=start+len(proofs)
-        print("COIN_VERIFIED",idx+1,"of",len(parts),signal,flush=True)
+        print("WP_SUCCESS" if after is None else "COIN_VERIFIED",idx+1,"of",len(parts),signal,flush=True)
+    if fast:
+        if last_balance is None or initial-last_balance!=sum(amount(x["cost"]) for x in parts[start:]):
+            raise Hold("Final WP total mismatch")
+        print("WP_TOTAL_VERIFIED",len(parts)-start,flush=True)
     proof.update(confirm=True,coinProofs=proofs)
     try:
         result=gas("finish",**proof)
@@ -1389,7 +1405,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 BALANCE_388 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 BALANCE_388 AUTO_389 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
