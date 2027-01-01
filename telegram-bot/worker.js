@@ -13,11 +13,6 @@ const manualKind = item => {
   if(item.premium || /premium|discord|spotify|youtube|chatgpt|gemini|cursor|claude|subscription|netflix|canva|capcut/i.test(c)) return "digital";
   return "other";
 };
-const replyRows = [
-  ["🛍 SHOP"],
-  ["💳 MY BALANCE", "💰 DEPOSIT"],
-  ["📦 MY ORDERS", "🎧 SUPPORT"],
-];
 const replyCommands = new Map([
   ["SHOP", "/shop"], ["DIRECT BUY", "/shop"], ["PRODUCTS", "/shop"],
   ["WALLET BUY", "/shop"], ["BUY WITH BALANCE", "/shop"],
@@ -101,6 +96,7 @@ async function api(e, action, args = {}) {
     if (/unauthorized/i.test(msg))
       throw Error(control ? "SHOP_SECRET" : "STORE_SECRET");
     if (/15 seconds/.test(msg)) throw Error("WAIT_15");
+    if (/Check prior order before buying again/i.test(msg)) throw Error("PRIOR_ORDER");
     if (/price|package changed|coin setup/i.test(msg))
       throw Error("PRICE_CHANGED");
     if (/supplier unavailable/i.test(msg)) throw Error("RIKKA_OFFLINE");
@@ -151,13 +147,127 @@ async function adminCard(e,to,o) {
     o.status==="Approved"?[[btn("Mark delivered","dd:"+o.oid)]]:
     o.status==="Syncing"?[[btn("Retry Sheet sync","ds:"+o.oid)]]:[];
   const caption=[summary(o),"Customer "+o.uid+(o.user?" @"+o.user:""),"Submitted "+o.at+" MMT",
-    "Check bank credit, full reference and prior deposits. Smile.One routing applies only to eligible approved orders."].join("\n");
+    "Check bank credit, full reference and prior deposits. Direct approval records payment. Deliver manually, then mark delivered."].join("\n");
   return bot(e,"sendPhoto",{chat_id:to,photo:o.photo,caption:caption.slice(0,1000),
     reply_markup:{inline_keyboard:rows}});
 }
+const nvFold = x=>String(x??"").normalize("NFKC").trim().toLowerCase();
+const nvBare = x=>nvFold(x).replace(/^[^\p{L}\p{N}]+/u,"").trim();
+function nvCategory(products,name,create=false){
+  const cats=[...new Set(products.map(p=>p.category))];
+  const exact=cats.find(c=>c===name);
+  if(exact)return exact;
+  const hits=cats.filter(c=>nvBare(c)===nvBare(name));
+  if(hits.length===1)return hits[0];
+  if(!hits.length&&name&&create)return name;
+  throw Error("Unknown or ambiguous category. Use /catalog and copy the exact name.");
+}
+function nvItem(products,cat,name){
+  const matches=products.filter(p=>(!cat||p.category===cat)&&
+    (nvFold(p.id)===nvFold(name)||(cat&&nvFold(p.name)===nvFold(name))));
+  if(matches.length!==1)throw Error("Unknown or ambiguous item. Check /catalog and use the product ID.");
+  return {id:matches[0].id,version:matches[0].version};
+}
+function nvNumber(x,signed=false){
+  const s=String(x??"").trim();
+  if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(s))throw Error("Check amount and separators.");
+  const v=Number(s.replaceAll(",",""));
+  if(!Number.isFinite(v)||(!signed&&v<=0))throw Error("Check amount.");
+  return v;
+}
+function nvChange(cmd,args,state){
+  const ps=state.products;
+  const [head,...lines]=args.split(/\r?\n/).map(x=>x.trim()).filter((x,i)=>i===0||x);
+  const parts=(head||"").split("|").map(x=>x.trim());
+  const usage=msg=>{throw Error("Use "+msg)};
+  if(cmd==="/bulkadd"||cmd==="/additem"||cmd==="/addcat"){
+    if(parts.length>1)lines.unshift(parts.slice(1).join("|"));
+    if(!parts[0]||!lines.length||lines.length>50)usage("/bulkadd Category\nItem | 7300\nItem 2 | 14500\n1–50 new items. New categories start with their first item.");
+    const category=nvCategory(ps,parts[0],true);
+    const seen=new Set(ps.filter(p=>p.category===category).map(p=>nvFold(p.name)));
+    const items=lines.map(line=>{
+      const [name,x,...extra]=line.split("|").map(s=>s.trim());
+      if(!name||extra.length||seen.has(nvFold(name)))throw Error("Invalid or duplicate item: "+name);
+      seen.add(nvFold(name));
+      const price=nvNumber(x);
+      if(!Number.isSafeInteger(price))throw Error("Use whole Ks.");
+      return {name,price};
+    });
+    return {op:"bulk_add",category,items};
+  }
+  if(cmd==="/bulkcoin"){
+    if(!lines.length||lines.length>50)usage("/bulkcoin Category\nItem | 71.3\nItem 2 | 141.5\nOr /bulkcoin followed by product ID | cost lines.");
+    const category=head?nvCategory(ps,head):"";
+    const items=lines.map(line=>{
+      const [name,v,...rest]=line.split("|").map(x=>x.trim());
+      if(rest.length)usage("/bulkcoin Category\nItem | 71.3");
+      return {...nvItem(ps,category,name),value:nvNumber(v)};
+    });
+    if(new Set(items.map(x=>x.id)).size!==items.length)throw Error("Duplicate product.");
+    return {op:"bulk_coin",items};
+  }
+  if(lines.length)throw Error("Use one line for this command.");
+  if(["/raise","/addprice"].includes(cmd)){
+    if(parts.length!==2)usage(cmd+" Category | "+(cmd==="/raise"?"5":"300"));
+    const category=nvFold(parts[0])==="all"?"all":nvCategory(ps,parts[0]);
+    const items=ps.filter(p=>p.active&&p.price!==null&&(category==="all"||p.category===category)).map(({id,version})=>({id,version}));
+    if(!items.length||items.length>600)throw Error("Choose a smaller nonempty category.");
+    return {op:"adjust",mode:cmd==="/raise"?"percent":"amount",category,value:nvNumber(parts[1],true),items};
+  }
+  if(["/delitem","/showitem","/delcat","/showcat"].includes(cmd)){
+    const cat=cmd.endsWith("cat")||parts.length===2?nvCategory(ps,parts[0]):"";
+    const items=cmd.endsWith("cat")?ps.filter(p=>p.category===cat).map(({id,version})=>({id,version})):[nvItem(ps,cat,parts.at(-1))];
+    if(parts.length>(cmd.endsWith("cat")?1:2)||!items.length||items.length>600)throw Error("Check category or item.");
+    return {op:"visibility",active:cmd.startsWith("/show"),items};
+  }
+  const [id,v,...more]=(head||"").split(/\s+/);
+  if(parts.length!==3&&(parts.length!==1||!id||!v||more.length))usage(cmd+" Category | Item | Number or "+cmd+" PRODUCT_ID NUMBER");
+  const target=parts.length===3?nvItem(ps,nvCategory(ps,parts[0]),parts[1]):nvItem(ps,"",id);
+  const value=parts.length===3?parts[2]:v;
+  return {op:cmd==="/setcoin"?"coin":"price",...target,value:cmd==="/setprice"&&nvFold(value)==="ask"?null:nvNumber(value)};
+}
+const nvMenu = ownerMode=>[
+  "NUVORA • Admin",
+  "/pending • /deposits • /directpending • /weborders",
+  "/approve D-ID or DEP-ID • /reject D-ID or DEP-ID",
+  "/directorder D-ID • /delivered D-ID",
+  "/catalog • /costs • /stock • /syncproducts","/webapprove • /webreject • /webchat • /webreply • /queue • /errors • /discordstatus",
+  "/status • /health • /ping • /smilewake • /webadminlogin • /webdeliver",
+  ...(ownerMode?["","Owner • Products","/bulkadd • /additem • /addcat • /bulkcoin",
+  "/delitem • /showitem • /delcat • /showcat",
+  "/pricinginit RATE MARKUP • /setrate • /setmarkup",
+  "/setcoin • /setprice • /raise • /addprice • /postprices",
+  "/backup • /clearcache • /settings • /pricehelp","/setpay • /setwelcome • /addadmin • /removeadmin • /admins",
+  "/setcatphoto • /delcatphoto • /needid • /rkcheck • /resolve"]:[]),
+  "/myid • /cancel"
+].join("\n");
+function nvStaff(e,id,p){
+  return owner(e)===id||((p.removed||[]).includes(id)?false:allowed(e,id)||(p.added||[]).includes(id));
+}
+async function nvSettings(s,e,q){
+  if(!q.change)return await s.get("nv-settings")||{};
+  if(q.uid!==owner(e))return {error:"Owner only"};
+  return s.transaction(async tx=>{
+    const c=await tx.get("nv-settings")||{};
+    const {op,value,category}=q.change;
+    if(op==="addadmin"||op==="removeadmin"){
+      if(!/^[1-9]\d{0,15}$/.test(value)||value===owner(e))return {error:"Invalid admin ID"};
+      for(const k of ["added","removed"])c[k]=(c[k]||[]).filter(x=>x!==value);
+      c[op==="addadmin"?"added":"removed"].push(value);
+    }else if(["setpay","setwelcome"].includes(op))c[op]=value;
+    else if(["setcatphoto","delcatphoto","needid"].includes(op)){
+      const k="cat:"+category;
+      c[k]={...c[k],[op==="needid"?"need":"photo"]:value};
+    }else return {error:"Unknown setting"};
+    await tx.put("nv-settings",c);
+    return {ok:true};
+  });
+}
+
 async function directStore(s,e,q) {
   const {uid,op,oid}=q;
-  const staff=allowed(e,uid);
+  if(op==="settings")return nvSettings(s,e,q);
+  const staff=nvStaff(e,uid,await s.get("nv-settings")||{});
   if(op==="mine" || op==="queue"){
     if(op==="queue"&&!staff)return {error:"Admin only"};
     const list=await s.list({prefix:op==="mine"?"mine:"+uid+":":"open:",reverse:op==="mine",...(op==="queue"&&q.after?{startAfter:"open:"+q.after}:{}),limit:op==="mine"?8:6});
@@ -189,14 +299,14 @@ async function directStore(s,e,q) {
       await tx.put(key,o);
       return {o};
     }
-    if(!staff||!o)return {error:"Order unavailable."};
+    if(!staff||!nvStaff(e,uid,await tx.get("nv-settings")||{})||!o)return {error:"Order unavailable."};
     if(op==="get")return {o};
-    if(uid===o.uid)return {error:"Self approval is blocked."};
+    if(String(o.uid)===uid&&uid!==owner(e))return {error:"Self approval is blocked."};
     if(op==="reject"&&o.status==="Pending") o.status="Rejected";
     else if(op==="done"&&o.status==="Approved")o.status="Delivered";
     else if(op==="approve"&&o.status==="Pending"){
       if(o.amount!==o.price)return {error:"Amount mismatch. Reconcile with customer before proceeding."};
-      o.status="Syncing"; o.approvedBy=uid;
+      o.status="Syncing"; o.approvedBy=uid; o.manualDelivery=true;
     }else if(op==="sync"&&o.status==="Syncing"){
       if(o.busy>Date.now())return {error:"Sync in progress. Check /directpending in 60 seconds."};
     }else return {error:oid+" • "+o.status+" • No change."};
@@ -218,7 +328,7 @@ async function directStore(s,e,q) {
     return {error:oid+" • Sheet sync uncertain. Do not deliver or pay again. Check Orders sheet, then /directpending after 60s."};
   }
   try{
-    if(o.item){const result=await api(e,"nv_rail_direct",{id:oid,uid:o.uid,item:o.item});o.status=result.queued?"AutoQueued":"Approved";}
+    if(o.item&&!o.manualDelivery){const result=await api(e,"nv_rail_direct",{id:oid,uid:o.uid,item:o.item});o.status=result.queued?"AutoQueued":"Approved";}
     else o.status="Approved";
   }catch{return {error:oid+" • Payment recorded. Supplier queue uncertain. Use Retry Sheet sync; do not deliver or charge again."};}
   await s.put(key,o);
@@ -302,7 +412,7 @@ export default {
     const a = await post(e, f.id, {
       id: String(f.id),
       update: u.update_id,
-      text: q ? q.data : m.text,
+      text: q ? q.data : m.text || (/^\/setcatphoto(?:@\w+)?\s/i.test(m.caption||"") ? m.caption : undefined),
       photo: q ? null : m.photo?.at(-1),
       username: f.username || "",
       cb: !!q,
@@ -536,6 +646,8 @@ if (
       try {
         if ((await post(e, "relay", { gate: true })).ok) await this.handle(d);
       } catch (err) {
+        await s.put("adminLastError",new Date().toISOString()+" "+(/^[a-zA-Z_]{2,32}$/.test(err.message)?err.message:"request failed"));
+        if(err.message==="PRIOR_ORDER"){await send(e,d.id,"Previous matching order is still under review or recently delivered. Check /orders or /support. Do not pay again.").catch(()=>{});continue;}
         const hint = {
           WAIT_15: "Wait 15 seconds and reopen /shop.",
           PRICE_CHANGED: "Check current price or coin setup. Reopen /shop.",
@@ -588,7 +700,7 @@ if (
     if (stale.length) await s.delete(stale);
     const st = await s.get("state");
     if (st && st.exp <= Date.now()) await s.delete("state");
-    else if (st?.step === "quote" && st.smile && st.autoCheck) {
+    else if (st?.step === "quote" && st.autoCheck) {
       await this.pollSmile(st);
     }
   }
@@ -603,11 +715,14 @@ if (
     });
     if (due > Date.now()) return schedule(due);
     if ((await s.list({prefix:"event:",limit:1})).size) return schedule(Date.now()+30);
-    if (!(await post(e,"relay",{gate:true})).ok) return;
+    if (!(await post(e,"relay",{gate:true})).ok) {
+      if(Date.now()+6000 < st.exp)return schedule(Date.now()+5000);
+      await s.delete("state");return send(e,id,"Account check unavailable. No charge. /start");
+    }
     const current = await s.get("state");
     if (current?.token !== st.token || !current.autoCheck || current.exp <= Date.now()) return;
-    const retry = Date.now() + (tries < 3 ? 8000 : 15000);
-    const last = tries >= 8 || retry >= st.exp - 5000;
+    const retry = Date.now() + (tries < 4 ? 4000 : 10000);
+    const last = tries >= 16 || retry >= st.exp - 5000;
     await s.put("state",{...current,autoCheck:last ? null : {id,due:retry,tries:tries+1}});
     if (!last) await schedule(retry);
     try {
@@ -618,7 +733,7 @@ if (
         if (q?.token === st.token) await s.delete("state");
         await send(e,id,"Account check expired. No charge. Reopen /shop.").catch(()=>{});
       } else if (last) {
-        await send(e,id,"Could not retrieve the result. No charge. Tap Check account.").catch(()=>{});
+        await send(e,id,"Could not retrieve the result. No charge. Reopen /start.").catch(()=>{});
       }
     }
   }
@@ -726,15 +841,16 @@ if (
     );
   }
   async handle(d) {
-    const e = this.e,
-      s = this.s,
-      id = d.id,
-      raw = (d.text || "").trim(),
-      nav = d.cb ? undefined : replyCommand(raw),
-      t = nav || raw,
-      [cmd, a, b] = t.split(/\s+/),
-      admin = allowed(e, id),
-      isOwner = owner(e) === id;
+    const id=d.id, s=this.s;
+    const prefs=await ledger(this.e,{op:"settings",uid:id});
+    const e=Object.create(this.e);
+    Object.defineProperties(e,{PAYINFO:{value:prefs.setpay||this.e.PAYINFO},WELCOME:{value:prefs.setwelcome||this.e.WELCOME}});
+    const raw=(d.text||"").trim(),nav=d.cb?undefined:replyCommand(raw);
+    const t=(nav||raw).replace(/^\/([a-z0-9_]+)(?:@\w+)?(?=\s|$)/i,(_,name)=>"/"+name.toLowerCase());
+    const [word,arg,b]=t.split(/\s+/);
+    const cmd=({__proto__:null,"/deposits":"/pending","/health":"/status","/syncproducts":"/refresh","/clearcache":"/refresh","/markdelivered":"/delivered"})[word]||word;
+    const a=["/approve","/reject","/delivered","/directorder"].includes(cmd)?arg?.toUpperCase():arg;
+    const admin=nvStaff(e,id,prefs), isOwner=owner(e)===id;
     const say = (txt, k) => send(e, id, txt, k),
       relay = (x) => post(e, "relay", x),
       info = async () => (await relay({ check: true })).json();
@@ -746,6 +862,108 @@ if (
       home = [btn("🏠 Home", "/start")];
     const shop = url(e) ? [[{ text: "🌐 Website", url: url(e) }]] : [];
     const directButton=key=>e.PAYINFO?[[btn("💳 Direct Buy","direct:"+key)]]:[];
+    const args=t.replace(/^\S+[ \t]*/,"");
+    if(admin&&cmd==="/admin")return say(nvMenu(isOwner),[
+      [btn("Direct orders","/directpending"),btn("Deposits","/pending")],
+      [btn("Catalog","/catalog"),btn("Coin costs","/costs")],
+      ...(isOwner?[[btn("Bulk add","/bulkadd"),btn("Bulk coin","/bulkcoin")],[btn("Pricing help","/pricehelp"),btn("Settings","/settings")]]:[]),
+      [btn("Web orders","/weborders"),btn("Admin login","/webadminlogin")],home]);
+    if(admin&&cmd==="/queue"){
+      const q=await api(e,"nv_queue"),direct=await ledger(e,{uid:id,op:"queue"});
+      return say("Web pending "+q.pending+" • Approved "+q.approved+" • Deposits "+q.deposits+" • Direct open "+(direct.jobs?.length===6?"6+":direct.jobs?.length??"?"),[[btn("Direct","/directpending"),btn("Deposits","/pending")],[btn("Web","/weborders")]]);
+    }
+    if(admin&&cmd==="/errors"){
+      const j=await api(e,"nv_health"),r=await info();
+      return say("Missing sheets: "+(j.missing?.join(", ")||"none")+"\nMissing relay config: "+(r.missing?.join(", ")||"none")+"\nRelay blocked: "+(r.blocked||"none")+"\nLast Worker error in this chat: "+(await s.get("adminLastError")||"none"));
+    }
+    if(admin&&cmd==="/discordstatus"){
+      const j=await api(e,"discord_requests");
+      return say("Discord • Unnotified requests: "+j.requests.length+(j.requests.length===50?"+":"")+"\nPython bridge connection is not monitored by this Worker.");
+    }
+    if(admin&&["/webchat","/webreply"].includes(cmd)){
+      const oid=(a||"").toUpperCase(),text=args.replace(/^\S+\s*/,"").trim();
+      if(!/^[A-Z0-9-]{6,80}$/.test(oid)||(cmd==="/webreply"&&(!text||text.length>900)))return say("/webchat ORDER_ID or /webreply ORDER_ID Message (up to 900 characters)");
+      if(cmd==="/webchat"){
+        const r=await api(e,"final_staff_chat_list",{id:oid});
+        return say(r.messages.map(m=>m.sender+": "+m.text).join("\n").slice(-3900)||"No messages.");
+      }
+      const key=nonce();
+      await save({key,reply:{id:oid,text},exp:Date.now()+120000});
+      return say("Reply to "+oid+"?\n"+text,[[btn("Send","reply:"+key),btn("Cancel","/cancel")]]);
+    }
+    if(admin&&valid&&d.cb&&st.reply&&t==="reply:"+st.key){
+      await reset();await api(e,"final_staff_chat_send",st.reply);return say("Reply saved.");
+    }
+    if(isOwner&&cmd==="/backup"){
+      const key=nonce();
+      await save({key,backup:true,exp:Date.now()+120000});
+      return say("Copy the current spreadsheet to the script owner's Drive?",[[btn("Confirm","backup:"+key),btn("Cancel","/cancel")]]);
+    }
+    if(isOwner&&valid&&d.cb&&st.backup&&t==="backup:"+st.key){
+      await reset();
+      try{const j=await api(e,"nv_backup");return say("Saved "+j.name);}
+      catch{return say("Check Drive and backup permissions. Backup cooldown is 10 minutes.");}
+    }
+    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3 • Online");
+    if(admin&&cmd==="/pricehelp")return say("/bulkadd Category\nItem | 7300\nItem 2 | 14500\n\n/bulkcoin Category\nItem | 71.3\nItem 2 | 141.5\n\n/setprice Category | Item | 7300\n/setcoin PRODUCT_ID 71.3\n/raise Category | 5\n/addprice Category | -300\n/delitem PRODUCT_ID • hide only\n/showitem PRODUCT_ID\n/delcat Category • hide category\n/showcat Category • reactivate all items");
+    if(isOwner&&cmd==="/settings")return say("/setpay payment details\n/setwelcome welcome message\n/addadmin TelegramID\n/removeadmin TelegramID\n/admins\n/setcatphoto Category (photo caption)\n/delcatphoto Category\n/needid Category | yes or no (manual products only)");
+    if(isOwner&&cmd==="/admins")return say("Owner "+owner(e)+"\nAdmins "+[...new Set([...(e.ADMIN_IDS||"").split(",").map(x=>x.trim()),...(prefs.added||[])])].filter(x=>x&&x!==id&&nvStaff(e,x,prefs)).join(", "));
+    if(isOwner&&["/setpay","/setwelcome","/addadmin","/removeadmin","/setcatphoto","/delcatphoto","/needid"].includes(cmd)){
+      let value=args.trim(),category="";
+      if(!value||value.length>1100)return say("Check /settings for usage. Maximum 1100 characters.");
+      if(cmd.endsWith("admin")&&(!/^[1-9]\d{0,15}$/.test(value)||value===id))return say("Use a different numeric Telegram ID.");
+      if(cmd.includes("catphoto")||cmd==="/needid"){
+        const [cat,flag]=value.split("|").map(x=>x.trim());
+        const products=(await api(e,"pricing_state")).products;
+        try{category=nvCategory(products,cat)}catch(err){return say(err.message)}
+        if(cmd==="/needid"){
+          if(!/^(yes|no)$/i.test(flag||"")||products.some(x=>x.category===category&&(x.coin_cost>0||["zone","fashion","player"].includes(manualKind(x)))))return say("Use yes/no for a manual category. Required game and shipping details cannot be disabled.");
+          value=nvFold(flag);
+        }else{
+          value=cmd==="/delcatphoto"?"":d.photo?.file_id;
+          if(value===undefined)return say("Send photo with caption /setcatphoto Category");
+        }
+      }
+      const key=nonce();
+      await save({key,adminSetting:{op:cmd.slice(1),value,category},exp:Date.now()+120000});
+      return say("Confirm change?\n"+t+(cmd==="/addadmin"?"\nThis grants admin access to orders, deposits and web admin login.":""),[[btn("Confirm","cfg:"+key),btn("Cancel","/cancel")]]);
+    }
+    if(isOwner&&valid&&d.cb&&st.adminSetting&&t==="cfg:"+st.key){
+      await reset();
+      const result=await ledger(e,{op:"settings",uid:id,change:st.adminSetting});
+      return say(result.ok?"Settings saved.":result.error||"Check settings.");
+    }
+    if(admin&&["/catalog","/costs"].includes(cmd)){
+      const {pricing,products}=await api(e,"pricing_state");
+      const filter=args.trim();
+      let cat="";
+      if(filter)try{cat=nvCategory(products,filter)}catch(err){return say(err.message)}
+      const lines=products.filter(p=>!cat||p.category===cat).map(p=>
+        [p.active?"":"Hidden",p.category,p.name,p.id,p.price?money(p.price):"Ask",cmd==="/costs"?"Coin "+(p.coin_cost??"—")+" • "+p.price_mode:""].filter(Boolean).join(" | "));
+      let out="Rate "+(pricing.rate??"—")+" • Markup "+(pricing.markup??"—")+"% • "+lines.length+" items";
+      for(const line of lines){if(out.length+line.length>3600){await say(out);out="";}out+=(out?"\n":"")+line;}
+      return say(out||"No products");
+    }
+    if(isOwner&&["/bulkadd","/additem","/addcat","/bulkcoin","/raise","/addprice","/delitem","/showitem","/delcat","/showcat","/setprice","/setcoin"].includes(cmd)){
+      if(!args.trim())return this.handle({...d,cb:true,text:"/pricehelp"});
+      const current=await api(e,"pricing_state");
+      let edit;
+      try{edit=nvChange(cmd,args,current)}catch(err){return say(err.message)}
+      if(["coin","bulk_coin"].includes(edit.op)&&!current.pricing.initialized)return say("Run /pricinginit RATE MARKUP first.");
+      const note=({bulk_coin:"Coin costs will recalculate prices using rate and markup.",coin:"Rate pricing replaces manual pricing.",adjust:"Changes active products to manual pricing.",visibility:edit.active?"Reactivate selected rows.":"Hide only. Rows will be retained.",bulk_add:"Create active manual-price items. No existing rows will be replaced.",price:edit.value===null?"Ask price removes this item from the priced Telegram list.":"Set manual price."})[edit.op];
+      const key=nonce();
+      if(t.length>3300||JSON.stringify(edit).length>105000)return say("Split the edit into smaller batches.");
+      await save({key,edit,exp:Date.now()+120000});
+      return say("Review "+(edit.items?.length||1)+" item(s) • "+note+"\n"+t,[[btn("Confirm","edit:"+key),btn("Cancel","/cancel")]]);
+    }
+    if(admin&&["/approve","/reject","/delivered"].includes(cmd)){
+      if(!a||b)return say("Use "+cmd+" D-ID or "+cmd+" DEP-ID. Check /directpending or /pending.");
+      if(/^D-[A-F0-9]{16}$/.test(a)){
+        const act=({"/approve":"da","/reject":"dr","/delivered":"dd"})[cmd];
+        return this.handle({...d,cb:true,text:act+":"+a});
+      }
+      if(cmd==="/delivered"||!/^DEP-(?:[A-F0-9]{8}|[A-F0-9]{16})$/.test(a))return say("D-… Direct Buy • DEP-… deposit. Wallet orders cannot be approved here.");
+    }
     if(admin && cmd==="/smilewake"){const r=await api(e,"nv_rail_wake");return say(r.wake?"Smile runner accepted wake.":"Check Railway mode, URL, key and logs.");}
     if(admin && (cmd==="/directpending"||cmd==="/directorder")){
       const r=cmd==="/directpending"?await ledger(e,{op:"queue",uid:id,after:/^\d{13}:D-[A-F0-9]{16}$/.test(a)?a:null}):await ledger(e,{op:"get",uid:id,oid:a});
@@ -759,19 +977,24 @@ if (
       if(["da","dr","dd"].includes(act)){
         const r=await ledger(e,{op:"get",uid:id,oid});
         if(r.error)return say(r.error);
-        if(r.o.uid===id)return say("Self approval is blocked.");
-        const [next,question]=({da:["dc","Bank credit and full reference verified? Approve payment. Eligible Smile.One orders will be queued automatically."],
+        if(String(r.o.uid)===id&&!isOwner)return say("Self approval is blocked.");
+        const [next,question]=({da:["dc","Bank credit and full reference verified? Approve payment. Manual delivery required after approval. No automatic purchase."],
           dr:["dx","Reject payment? This does not refund a transfer."],dd:["dn","Already delivered to this customer?"]})[act];
         if(r.o.status!==(act==="dd"?"Approved":"Pending"))return say(summary(r.o)+"\nNo change.");
+        await save({directConfirm:next+":"+oid,exp:Date.now()+120000});
         return say(summary(r.o)+"\n"+question,[[btn("Confirm "+({da:"approval",dr:"rejection",dd:"delivery"})[act],next+":"+oid),btn("Cancel","/cancel")]]);
+      }
+      if(act!=="ds"){
+        if(!valid||st.directConfirm!==t)return say("Confirmation expired. Reopen /directorder "+oid);
+        await reset();
       }
       const op=({dc:"approve",dx:"reject",ds:"sync",dn:"done"})[act];
       const r=await ledger(e,{uid:id,op,oid});
       if(r.error)return say(r.error);
       const o=r.o;
       const note=o.status==="AutoQueued"?"Payment approved • Smile.One queue. Do not pay again.":o.status==="Approved"?"Payment approved • awaiting manual delivery.":o.status==="Rejected"?"Payment rejected. Contact /support if paid. Do not pay again.":"✅ Delivered";
-      const notified=await send(e,o.uid,oid+" • "+o.name+"\n"+note).then(()=>true,()=>false);
-      return say(summary(o)+(notified?"":"\nCustomer notification failed. Contact customer.")+"\nCustomer "+o.uid+
+      const notified=String(o.uid)===id||await send(e,o.uid,oid+" • "+o.name+"\n"+note).then(()=>true,()=>false);
+      return say(summary(o)+(String(o.uid)===id?"\n"+note:"")+(notified?"":"\nCustomer notification failed. Contact customer.")+"\nCustomer "+o.uid+
         (o.status==="Approved"?"\nDeliver manually once, then mark delivered.":""),
         o.status==="Approved"?[[btn("Mark delivered","dd:"+oid)]]:[]);
     }
@@ -806,20 +1029,19 @@ if (
       await adminCard(e,owner(e),o).catch(()=>alert(e,"Direct Buy "+o.oid+" • /directpending"));
       return say(o.oid+" • Pending admin review\n"+o.name+" • "+money(o.price)+"\n/orders • Do not pay again.",[home]);
     }
-    if (cmd === "/menu") {
-      await reset();
-      return bot(e, "sendMessage", {
-        chat_id: id,
-        text: "NUVORA • Main menu\nWeb login & more → /start",
-        reply_markup: {
-          keyboard: replyRows.map(row => row.map(text => ({ text }))),
-          resize_keyboard: true,
-          is_persistent: true,
-        },
-      });
-    }
     if (nav && valid) await reset();
-    if (["/start", "/help", "/cancel"].includes(cmd)) {
+    if (cmd==="/start" || cmd==="/cancel") {
+      await reset();
+      if(!(await s.get("removedKeyboardV3"))){
+        try {
+          const m=await bot(e,"sendMessage",{chat_id:id,text:"🛍 NUVORA",disable_notification:true,reply_markup:{remove_keyboard:true}});
+          await s.put("removedKeyboardV3",true);
+          if(m?.message_id)await bot(e,"deleteMessage",{chat_id:id,message_id:m.message_id}).catch(()=>{});
+        }catch{}
+      }
+      return this.handle({...d,text:"/shop",cb:true});
+    }
+    if (cmd==="/menu"||cmd==="/help") {
       await reset();
       return say(
         "💎 NUVORA  /  Digital Store\n" +
@@ -943,11 +1165,6 @@ if (
           j.already_initialized ? "Already initialized" : "Pricing initialized",
         );
       }
-      if (cmd === "/admin")
-        return say(
-          "/status • /stock • /pricinginit RATE MARKUP • /webadminlogin • /pending • /directpending • /weborders\n/approve DEP-ID or /reject DEP-ID\nOwner • /rkcheck GAME_ID ZONE • /setrate NUMBER • /setmarkup NUMBER • /setprice PRODUCT_ID PRICE • /setcoin PRODUCT_ID COST",
-          [[btn("🔐 Admin login", "/webadminlogin")]],
-        );
       if (cmd === "/status") {
         const j = await api(e, "nv_health"),
           i = await info();
@@ -1039,22 +1256,36 @@ if (
         await send(e, st.channel, text + "\n\n@Nuvoraa_bot");
         return say("Published");
       }
-      if (d.cb && /^dep(ok|no):DEP-[A-F0-9]{8,16}$/.test(t)) {
-        const dep = t.split(":")[1],
-          op = t.startsWith("depok") ? "approve" : "reject";
-        return say(
-          "Verify bank credit and reference first. Send /" +
-            op +
-            " " +
-            dep +
-            " to confirm.",
-        );
+      const depAction=d.cb&&/^dep(ok|no):DEP-(?:[A-F0-9]{8}|[A-F0-9]{16})$/.test(t);
+      const finalDep=d.cb&&t.startsWith("depconfirm:");
+      if(depAction||finalDep||cmd==="/approve"||cmd==="/reject"){
+        if(finalDep&&(!valid||!st.dep||t!=="depconfirm:"+st.key))return say("Confirmation expired. Check /pending.");
+        const dep=finalDep?st.dep.dep:depAction?t.split(":")[1]:a;
+        const yes=finalDep?st.dep.yes:depAction?t.startsWith("depok:"):cmd==="/approve";
+        const v=(await api(e,"get_pending_deposits")).deposits.find(x=>x.deposit_id===dep);
+        if(!v)return say("Deposit not pending. Check /pending.");
+        if(String(v.telegram_id)===id&&!isOwner)return say("Only the owner can review their own deposit.");
+        if(String(v.receipt_file_id).startsWith("drive:"))return say("Use Website Admin.");
+        if(v.note&&yes)return say("Flagged deposit. Check reference and ledger first.");
+        const snapshot=JSON.stringify([v.deposit_id,v.telegram_id,v.amount,v.transaction_last4_5,v.receipt_file_id,v.note]);
+        if(!finalDep){
+          const key=nonce();
+          await save({key,dep:{dep,yes,snapshot},exp:Date.now()+120000});
+          return say([dep,"Customer "+v.telegram_id,money(v.amount),"Reference ends "+v.transaction_last4_5,yes?"Verify bank credit and full reference before approving.":"Reject this deposit?"].join("\n"),[[btn(yes?"Confirm approval":"Confirm rejection","depconfirm:"+key),btn("Cancel","/cancel")]]);
+        }
+        await reset();
+        if(snapshot!==st.dep.snapshot)return say("Deposit changed. Check /pending.");
+        const j=await api(e,yes?"approve_deposit":"reject_deposit",{deposit_id:dep,reviewed_by:id});
+        const message=dep+" • "+j.status;
+        await say(message);
+        if(!j.already_processed&&String(j.telegram_id)!==id)await send(e,j.telegram_id,message).catch(()=>say("Customer notification failed. Check ledger."));
+        return;
       }
       if (cmd === "/pending") {
         const j = await api(e, "get_pending_deposits");
-        for (const v of j.deposits
-          .filter((v) => !String(v.receipt_file_id).startsWith("drive:"))
-          .slice(0, 5)) {
+        const all=j.deposits.filter(v=>!String(v.receipt_file_id).startsWith("drive:"));
+        const offset=/^\d{1,5}$/.test(a)?Number(a):0;
+        for (const v of all.slice(offset,offset+5)) {
           const caption = [
             v.deposit_id,
             v.telegram_id,
@@ -1080,7 +1311,44 @@ if (
               },
             });
         }
-        return say(j.deposits.length + " pending • showing first 5");
+        return say(all.length+" Telegram deposits pending",offset+5<all.length?[[btn("Next ›","/pending "+(offset+5))]]:[]);
+      }
+      if(cmd==="/webapprove"||cmd==="/webreject"){
+        const oid=(a||"").toUpperCase();
+        if(!/^W[A-F0-9]{16}$/.test(oid))return say("/webapprove ORDER_ID or /webreject ORDER_ID");
+        const start=await this.handle({...d,cb:true,text:(cmd==="/webapprove"?"wa:":"wr:")+oid});
+        if(cmd==="/webapprove"&&b&&t.split(/\s+/).length>=4&&(await s.get("state"))?.oid===oid)
+          return this.handle({...d,cb:false,text:t.split(/\s+/).slice(3).join(" ")+" | "+b});
+        return start;
+      }
+      if(cmd==="/webdeliver"){
+        const oid=(a||"").toUpperCase();
+        if(oid&&!/^W[A-F0-9]{16}$/.test(oid))return say("/webdeliver ORDER_ID");
+        const j=await api(e,"web_delivery_info",{id:oid});
+        if(!j.orders.length)return say("No matching approved orders. Use /webdeliver ORDER_ID.");
+        for(const row of j.orders)await say([row.id,money(row.total),row.summary].join("\n"),[
+          ...(row.premium?[[btn("Gift link","gift:link:"+row.id),btn("Redeem code","gift:code:"+row.id)]]:[]),
+          ...(row.direct?[[btn("Already delivered","gift:direct:"+row.id)]]:[]),home]);
+        return;
+      }
+      if(d.cb&&/^gift:(link|code|direct):W[A-F0-9]{16}$/.test(t)){
+        const [,kind,oid]=t.split(":"),key=nonce();
+        await save({step:kind==="direct"?"deliveryReady":"deliveryText",oid,kind,key,exp:Date.now()+180000});
+        if(kind!=="direct")return say(oid+" • Send "+(kind==="link"?"HTTPS gift link":"redeem code")+" only.",[[btn("Cancel","/cancel")]]);
+        return say(oid+" • Already delivered?",[[btn("Confirm","giftok:"+key),btn("Cancel","/cancel")]]);
+      }
+      if(valid&&st.step==="deliveryText"&&!d.cb&&!nav&&!t.startsWith("/")){
+        if(!t||t.length>(st.kind==="link"?1008:512)||/[\r\n]/.test(t)||(st.kind==="link")!==/^https:\/\//i.test(t))return say("Check delivery format or /cancel");
+        await save({...st,step:"deliveryReady",value:t});
+        return say(st.oid+" • Confirm "+st.kind+" ending "+t.slice(-4)+"?",[[btn("Confirm","giftok:"+st.key),btn("Cancel","/cancel")]]);
+      }
+      if(valid&&d.cb&&st.step==="deliveryReady"&&t==="giftok:"+st.key){
+        await reset();
+        try{
+          const j=await api(e,"web_review",{id:st.oid,admin:id,status:"delivered",delivery_type:st.kind,
+            ...(st.kind==="direct"?{}:{[st.kind==="link"?"gift_link":"redeem_code"]:st.value})});
+          return say(st.oid+" • "+j.status);
+        }catch{return say("Delivery unconfirmed. Check the website before retrying.");}
       }
       if(cmd==="/weborders"){
         const j=await api(e,"nv_web_inbox");
@@ -1127,32 +1395,8 @@ if (
         return say(oid+" • "+j.status+(j.auto?" • Automatic queue. Do not deliver manually.":approve?" • Complete delivery in website admin.":""));
       }
       if (
-        ["/approve", "/reject"].includes(cmd) &&
-        /^DEP-(?:[A-F0-9]{8}|[A-F0-9]{16})$/i.test(a)
-      ) {
-        const v = (await api(e, "get_pending_deposits")).deposits.find(
-          (x) => x.deposit_id === a,
-        );
-        if (
-          !v ||
-          String(v.telegram_id) === id ||
-          String(v.receipt_file_id).startsWith("drive:") ||
-          (v.note && cmd === "/approve")
-        )
-          return say(
-            "Closed, self approval, duplicate or website deposit. Check ledger.",
-          );
-        const j = await api(
-          e,
-          cmd === "/approve" ? "approve_deposit" : "reject_deposit",
-          { deposit_id: a, reviewed_by: id },
-        );
-        await say(a + " • " + j.status);
-        return send(e, j.telegram_id, a + " • " + j.status);
-      }
-      if (
         isOwner &&
-        ["/setrate", "/setmarkup", "/setprice", "/setcoin"].includes(cmd)
+        ["/setrate", "/setmarkup"].includes(cmd)
       ) {
         const op = cmd.slice(4),
           item = ["price", "coin"].includes(op),
@@ -1168,7 +1412,8 @@ if (
       }
       if (isOwner && d.cb && valid && st.edit && t === "edit:" + st.key) {
         await reset();
-        await api(e, "pricing_change", st.edit);
+        try {await api(e, "pricing_change", st.edit);}
+        catch{return say("Could not confirm this change. Check /catalog or /costs before retrying. Check Code.gs deployment and product versions.");}
         await post(e, "public-catalog", { catalog: true, refresh: true });
         return say("Updated");
       }
@@ -1269,10 +1514,12 @@ if (
       if(key===st.key && op==="root"){
         const rows=st.cats.flatMap((c,n)=>mlRank(c)>=0?[]:[[btn(c,"cat:"+key+":"+n)]]);
         if(ml.length)rows.unshift([btn("🎮 Mobile Legends","ml:"+key+":0")]);
-        return page("NUVORA • Categories",rows,"root:"+key+":",k,shop.concat([home]));
+        return page("NUVORA • Categories",rows,"root:"+key+":",k,[]);
       }
       if(key===st.key && op==="ml")return say("🎮 Mobile Legends",ml.map(x=>[btn(x.c,"cat:"+key+":"+x.n)]).concat([[btn("↩ Categories","/shop")]]));
       if(key===st.key && op==="cat" && st.cats[k]){
+        const photo=prefs["cat:"+st.cats[k]]?.photo;
+        if(photo&&Number(pos)===0)await bot(e,"sendPhoto",{chat_id:id,photo}).catch(()=>{});
         const rows=st.items.flatMap((i,n)=>i.category===st.cats[k]?[[btn(i.name+" • "+money(i.price),"buy:"+key+":"+n)]]:[]);
         return page(st.cats[k],rows,"cat:"+key+":"+k+":",pos,mlRank(st.cats[k])>=0?[[btn("↩ Mobile Legends","ml:"+key+":0")]]:[[btn("↩ Categories","/shop")]]);
       }
@@ -1283,7 +1530,8 @@ if (
           command({ ...item, game_id: "1", server_id: "1" });
         } catch {
           const kind=manualKind(item);
-          if(kind==="digital")return review(item);
+          const need=prefs["cat:"+item.category]?.need;
+          if((kind==="digital"&&need!=="yes")||(kind==="other"&&need==="no"))return review(item);
           await save({step:"details",item});
           return say(item.name+" • "+money(item.price)+"\n"+({
             zone:"Enter Game ID (Server ID) or GameID|ServerID", player:"Enter Player ID",
@@ -1301,20 +1549,14 @@ if (
         );
       }
     }
+    if(valid&&st.step==="quote"&&st.autoCheck&&!d.cb&&!t.startsWith("/"))return say("Account check in progress. No charge.");
     if (valid && st.step === "ids" && !d.cb && !t.startsWith("/")) {
       const m = nvZoneInput(t).match(
         /^([1-9]\d{0,14})(?:\s+([1-9]\d{0,7})|\s*\(([1-9]\d{0,7})\))$/,
       );
       if (!m) return say("Use Game ID (Server ID) or GameID|ServerID");
-      const item = { ...st.item, game_id: m[1], server_id: m[2] || m[3] },
-        order = "WAL-"+nonce().slice(0,20).toUpperCase();
-      await save({step:"choice",item,order});
-      return say([item.name,money(item.price),item.game_id+" ("+item.server_id+")","Choose payment."].join("\n"),
-        [...directButton(order),[btn("Buy with Balance","balance:"+order)],home]);
-    }
-    if(valid && d.cb && st.step==="choice" && t==="balance:"+st.order){
-      const item=st.item,token=nonce()+nonce();
-
+      const item = { ...st.item, game_id: m[1], server_id: m[2] || m[3] };
+      const token=nonce()+nonce();
       let login = await s.get("walletLogin");
       if (!login || login.exp < Date.now() + 200000) {
         const res = await api(e, "final_issue", {
@@ -1336,26 +1578,23 @@ if (
       await save({
         step: "quote",
         smile:!!quote.smile,
-        autoCheck:quote.smile ? {id,due:Date.now()+12000,tries:0} : null,
+        autoCheck:{id,due:Date.now()+4500,tries:0},
         item,
         token,
         session: login.session,
         exp: Date.now() + 175000,
       });
-      return say(
-        item.name +
-          " • " +
-          money(item.price) +
-          "\n" +
-          item.game_id+" ("+item.server_id+")" +
-          (quote.smile ? "\nChecking account automatically. No charge." : "\nNo charge. Check after a few seconds."),
-        [[btn("Check account", "check:" + token.slice(0, 16))], home],
-      );
+      const due=Date.now()+4500;
+      await s.transaction(async tx=>{
+        const old=await tx.getAlarm();
+        if(old==null||old>due)await tx.setAlarm(due);
+      });
+      return say("🔎 Checking account automatically… No charge.");
     }
     if (valid && st.step === "quote" && d.cb) {
       const key = st.token.slice(0, 16),
         x = { telegram_id: id, token: st.token, session: st.session };
-      if (t === "check:" + key) {
+      if (t === "check:" + key && !st.confirm) {
         if(!st.smile)await relay({ wake: true });
         const j = await api(e, "cf_checkout", { ...x, step: "rk_result" });
         if (d.autoQuote && (st.exp <= Date.now() || (await s.get("state"))?.token !== st.token)) return;
@@ -1364,15 +1603,15 @@ if (
           return say("Item not available • Wallet မဖြတ်ပါ။",[home]);
         }
         if (j.failed) {
-          if (st.smile) await save({...st, autoCheck:null, confirm:false});
+          await save({...st, autoCheck:null, confirm:false});
           return say("Account verification failed. No charge.", [home]);
         }
         if (d.autoQuote && !j.nick && !j.manualID) {
           if (!d.finalPoll) return;
-          return say("Result delayed. No charge.", [[btn("Check","check:"+key)],home]);
+          await reset();return say("Result delayed. No charge. Reopen /start.",[home]);
         }
         if (!j.nick && !j.manualID)
-          return say("Still checking…", [[btn("Check", "check:" + key)], home]);
+          return;
         const ok = j.mode === "live" && (st.smile ? j.smile===true && !!j.nick : !j.smile && (await info()).ready);
         await save({ ...st, autoCheck:null, confirm: ok });
         return say(
@@ -1383,11 +1622,16 @@ if (
             j.nick || "MCGG • Verify IDs manually",
             ok ? (st.smile ? "Confirm Wallet to buy • Charged after verified delivery" : "Review before paying") : "Checkout unavailable • No charge",
           ].join("\n"),
-          [...(ok ? [[btn("Confirm wallet", "pay:" + key)]] : []), ...(st.smile ? [] : directButton(key)), home],
+          [...(ok ? [[btn("Confirm Wallet", "pay:" + key)]] : []), ...directButton(key), home],
         );
       }
-      if (t === "pay:" + key && st.confirm && (st.smile||(await info()).ready)) {
-        await reset();
+      if (t === "pay:" + key && st.confirm && !d.autoQuote && (st.smile||(await info()).ready)) {
+        const accepted=await s.transaction(async tx=>{
+          const q=await tx.get("state");
+          if(!q?.confirm||q.token!==st.token||q.exp<=Date.now())return false;
+          await tx.delete("state");return true;
+        });
+        if(!accepted)return say("Confirmation expired. Check /orders before retrying.");
         const j = await api(e, "cf_checkout", {
           ...x,
           step: "rk_pay",
@@ -1408,7 +1652,7 @@ if (
         );
       }
     }
-    return say("Use /start to refresh. If paid, check /orders first.", [home]);
+    return say("Use /start for categories or /menu for account options. If paid, check /orders first.", [home]);
   }
 }
 
