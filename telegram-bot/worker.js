@@ -390,6 +390,11 @@ async function topUp(e,m,uid,update){
     const r=await fetch(base+"/top-up",{method:"POST",redirect:"manual",headers:{"Authorization":"Bearer "+e.NV_TOPUP_KEY,"Content-Type":"application/json"},
       body:JSON.stringify({check,code:check?"":code,update,issued:m.date}),signal:AbortSignal.timeout(21000)});
     const j=await r.json();
+    if(check && r.ok && j.status==="ready"){
+      const balance=typeof j.balance==="string" && /^\d{1,7}([.,]\d{1,2})?$/.test(j.balance)?j.balance:"unavailable";
+      const count=Number.isSafeInteger(j.attempts)?"\nLocal attempts (all time): "+j.attempts:"";
+      return reply("✅ Redeem form found • No code submitted.\nSmile Coin balance: "+balance+count+"\nAttempts do not prove delivery.");
+    }
     return reply(r.ok?(states.get(j.status)||uncertain):r.status===401?"Check NV_TOPUP_KEY.":uncertain);
   }catch{return reply(uncertain)}
 }
