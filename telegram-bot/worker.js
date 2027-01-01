@@ -515,7 +515,7 @@ export default {
       text: q ? q.data : m.text || (/^\/setcatphoto(?:@\w+)?\s/i.test(m.caption||"") ? m.caption : undefined),
       photo: q ? null : m.photo?.at(-1),
       username: f.username || "",
-      cb: !!q,
+      cb: !!q,sourceMessage:q?.message?.message_id,
     });
     return resp("OK", a.ok ? 200 : 503);
   },
@@ -961,6 +961,24 @@ if (
       valid = st.exp > Date.now(),
       home = [btn("🏠 Home", "/start")];
     const shop = url(e) ? [[{ text: "🌐 Website", url: url(e) }]] : [];
+    // NV_UNITS_38
+    const showUnits=async(item,n)=>{
+      const key=nonce().slice(0,12);
+      await save({step:"ids",item,units:n,unitKey:key});
+      const text="📦 "+item.name+" × "+n+" • "+money(item.price*n)+"\n🎮 Game ID နဲ့ Server ID ပို့ပေးပါ။\nExample 123456789 (1234)\nအရေအတွက် ၂ ခုနဲ့အထက် Wallet ဖြင့်သာ ဝယ်နိုင်ပါတယ်။";
+      const keys=[[btn("−","less:"+key),btn("× "+n,"count:"+key),btn("+","more:"+key)],home];
+      if(d.sourceMessage&&st.step==="ids"){
+        try{return await bot(e,"editMessageText",{chat_id:id,message_id:d.sourceMessage,text,reply_markup:{inline_keyboard:keys}})}catch{}
+      }
+      return say(text,keys);
+    };
+    if(d.cb&&/^(more|less|count):/.test(t)){
+      const [op,key]=t.split(":");
+      if(!valid||st.step!=="ids"||!st.unitKey||key!==st.unitKey||op==="count")return;
+      const n=st.units+(op==="more"?1:-1);
+      if(n<1||n>10)return say("Quantity • 1–10");
+      return showUnits(st.item,n);
+    }
     const directButton=key=>e.PAYINFO?[[btn("💳 Direct Buy","direct:"+key)]]:[];
     const args=t.replace(/^\S+[ \t]*/,"");
     if(admin&&cmd==="/admin")return say(nvMenu(isOwner)+"\n🪙 .balance • .top-up check • .top-up CODE (live)",[
@@ -1128,7 +1146,7 @@ if (
     }
     if(valid && d.cb && ((["manual","choice"].includes(st.step)&&t==="direct:"+st.order)||
         (st.step==="quote"&&t==="direct:"+st.token.slice(0,16)))){
-      if(!e.PAYINFO)return say("Payment details unavailable.",[home]);
+      if(!e.PAYINFO||st.units>1)return say("Payment details unavailable.",[home]);
       const i=st.item;
       const fresh=(await api(e,"pricing_state")).products.filter(x=>x.active&&x.id===i.id);
       if(fresh.length!==1||fresh[0].price!==i.price||fresh[0].name!==i.name||fresh[0].category!==i.category)
@@ -1699,6 +1717,7 @@ if (
             other:"Enter order details or type Skip. Never send a password or OTP."
           })[kind],[home]);
         }
+        if((item.category==="🌟 Special Bundle"&&item.name==="Weekly Pass")||item.category==="💎 Normal Diamond")return showUnits(item,1);
         await save({ step: "ids", item });
         return say(
           item.name +
@@ -1729,7 +1748,10 @@ if (
       const x = { telegram_id: id, token, session: login.session };
       let quote;
       try {
-        quote=await api(e, "cf_checkout", { ...x, step: "rk_quote", item });
+        quote=await api(e, "cf_checkout", { ...x, step: "rk_quote", units:st.units||1, item });
+        if(st.units>1&&(!quote.smile||quote.units!==st.units||quote.total!==item.price*st.units)){
+          await reset();return say("Quantity unavailable. No charge. /start",[home]);
+        }
       } catch (error) {
         if (error.message === "EXPIRED") await s.delete("walletLogin");
         throw error;
@@ -1737,7 +1759,7 @@ if (
       if(!quote.smile)await relay({ wake: true });
       await save({
         step: "quote",
-        smile:!!quote.smile,
+        smile:!!quote.smile,units:st.units||1,
         autoCheck:{id,due:Date.now()+4500,tries:0},
         item,
         token,
@@ -1772,6 +1794,9 @@ if (
         }
         if (!j.nick && !j.manualID)
           return;
+        if(st.units>1&&(j.units!==st.units||j.total!==st.units*st.item.price||!j.smile)){
+          await reset();return say("Quantity mismatch. No charge. /start",[home]);
+        }
         const ok = j.mode === "live" && (st.smile ? j.smile===true && !!j.nick : !j.smile && (await info()).ready);
         await save({ ...st, autoCheck:null, confirm: ok });
         return say(
@@ -1779,11 +1804,11 @@ if (
             "💎 NUVORA  ·  Order Summary","",
             "🎮 "+(j.nick || "MCGG • Verify IDs manually"),
             "🆔 "+st.item.game_id + " (" + st.item.server_id + ")","",
-            "📦 "+st.item.name,
-            "💳 "+money(st.item.price),"",
+            "📦 "+st.item.name+(st.units>1?" × "+st.units:""),
+            "💳 "+money(st.item.price*(st.units||1)),"",
             ok ? (st.smile ? "အမည်နဲ့ ID မှန်ရင် Confirm Wallet နှိပ်ပါ။\nအားလုံးပို့ပြီးကြောင်း အတည်ပြုပြီးမှ ငွေဖြတ်ပါမယ်။" : "Review before paying") : "ဝယ်ယူမှု ခေတ္တပိတ်ထားပါတယ်။ ငွေမဖြတ်ပါ။",
           ].join("\n"),
-          [...(ok ? [[btn("Confirm Wallet", "pay:" + key)]] : []), ...directButton(key), home],
+          [...(ok ? [[btn("Confirm Wallet", "pay:" + key)]] : []), ...(st.units>1?[]:directButton(key)), home],
         );
       }
       if (t === "pay:" + key && st.confirm && !d.autoQuote && (st.smile||(await info()).ready)) {
@@ -1795,7 +1820,7 @@ if (
         if(!accepted)return say("Confirmation expired. Check /orders before retrying.");
         const j = await api(e, "cf_checkout", {
           ...x,
-          step: "rk_pay",
+          step: "rk_pay",units:st.units||1,total:st.item.price*(st.units||1),
           confirmWallet: true,
           receiptVersion: 2,
           confirm: true,
