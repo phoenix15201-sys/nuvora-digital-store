@@ -442,23 +442,59 @@ def history_link(page):
     return next(iter(allowed)) if len(allowed) == 1 else ""
 
 
-def read_orders(ctx, url):
-    if not url:
-        return []
-    tab = ctx.new_page()
-    try:
-        tab.goto(url, wait_until="domcontentloaded", timeout=12000)
-        tab.get_by_text(re.compile(r"ID do Pedido|Order ID", re.I)).first.wait_for(timeout=6000)
-        verify_url(tab)
-        if urlparse(tab.url).path.rstrip('/') != urlparse(url).path.rstrip('/') or is_login_expired(tab):
+def history_cards(text):
+    import unicodedata
+    text=unicodedata.normalize("NFKC",text).replace("\u200b","")
+    text=re.sub(r"\s+"," ",text).strip()
+    blocks=re.split(r"(?i)(?<!\w)"+ORDER_LABEL+r"\s*[:#]?\s*(?=[A-Za-z0-9-]{6,80}\s*Status\b)",text)[1:]
+    cards=[]
+    for block in blocks:
+        m=re.match(SERIAL+r"\s*(Status\s*[:#]?\s*)(.+)",block,re.I)
+        if not m or not re.search(r"\d",m[1]):
             return []
-        text = tab.locator("body").inner_text(timeout=2500)
-        cards = re.split(r"(?im)^\s*" + ORDER_LABEL + r"\s*:\s*", text)[1:]
-        return [re.sub(r"\s+", " ", x).strip() for x in cards if x.strip()]
-    except Exception:
+        cards.append(m[1]+" Status: "+m[3].strip())
+    return cards
+
+
+def read_orders(ctx, url):
+    # Only retry GET on the history page. Never reload checkout or submit an order.
+    path=r"/customer/orders?(?:/(?:index|list|history))?/?"
+    if not re.fullmatch(r"https://(?:www\.)?smile\.one"+path,url or ""):
         return []
-    finally:
-        tab.close()
+    for attempt in range(2):
+        tab=ctx.new_page()
+        reason="not_ready"
+        try:
+            response=tab.goto(url if not attempt else COIN_HISTORY,wait_until="domcontentloaded",timeout=12000)
+            if response and response.status>=400:
+                reason="http_"+str(response.status)
+                if response.status in (401,403,429):
+                    print("HISTORY_BLOCKED",reason,flush=True)
+                    return []
+                print("HISTORY_READ_FAILED",attempt+1,reason,flush=True)
+                continue
+            last=None
+            for idx in range(24):
+                verify_url(tab)
+                if not re.fullmatch(path,urlparse(tab.url).path) or is_login_expired(tab):
+                    reason="redirect_or_login"
+                    break
+                text=tab.locator("body").inner_text(timeout=2000)
+                cards=history_cards(text)
+                if cards and cards==last:
+                    print("HISTORY_READY",len(cards),flush=True)
+                    return cards
+                last=cards
+                reason="unstable" if cards else "no_order_rows"
+                if idx in (3,10):
+                    tab.evaluate("window.scrollBy(0,Math.max(300,window.innerHeight/2))")
+                tab.wait_for_timeout(350)
+        except Exception as exc:
+            reason=type(exc).__name__
+        finally:
+            tab.close()
+        print("HISTORY_READ_FAILED",attempt+1,reason,flush=True)
+    return []
 
 
 def matched_orders(before, after, job):
@@ -827,6 +863,8 @@ def batch():
                         raise Hold("Quantity exceeds limit")
                     if units>1:
                         preflight(page,cost*units)
+                        if not read_orders(ctx,history_link(page) or COIN_HISTORY):
+                            raise Hold("Order history unavailable before confirmation")
                     reply = gas("rail_quote_result", repeatVersion=38, units=units, key=q["key"], nick=nick, cost=float(cost), afterReceipt=True, receiptVersion=2, canBuy=info.get("receiptVersion")==2 and info.get("active") is True and q.get("liveTarget") is True and supported and LIVE and MAX_COIN >= cost, plan=plan)
                     if reply.get("expired"):
                         STATE["last"] = "quote expired"
@@ -1401,7 +1439,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 HISTORY_383 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
