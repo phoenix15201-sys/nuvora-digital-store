@@ -685,6 +685,101 @@ def worker():
                 STATE["busy"] = False
 
 
+
+# Owner voucher redemption, independent of checkout and wallet accounting.
+ACTIVATION = "https://www.smile.one/customer/activationcode"
+
+def topup_form(page, account, expected=""):
+    if page.url.split("#")[0].rstrip("/") != ACTIVATION:
+        return "account"
+    text = page.locator("body").inner_text(timeout=1500)
+    mails = set(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",text.lower()))
+    for v in page.locator("input:visible").evaluate_all("xs=>xs.map(x=>x.value)"):
+        if "@" in v:
+            mails.add(v.strip().lower())
+    if mails != {account} or not re.search(r"\b(?:brasil|brazil)\b", text, re.I):
+        return "account"
+    if not re.search(r"activation code|código de ativação|redeem code",text,re.I):
+        return "form"
+    fields = page.locator('input:is(:not([type]),[type=text],[type=tel],[type=number],[type=password]):visible:enabled:not([readonly]),textarea:visible:enabled:not([readonly])')
+    choices = [x for x in fields.all() if x.input_value().strip()==expected]
+    label = re.compile(r"^\s*(?:redeem to my account|resgatar (?:para|na) (?:a )?minha conta)\s*$",re.I)
+    btn = page.get_by_text(label)
+    visible = [x for x in btn.all() if x.is_visible()]
+    if len(choices)!=1 or len(visible)!=1:
+        return "form"
+    return choices[0],visible[0]
+
+def run_voucher(page, account, req, db):
+    import hashlib
+    page.set_default_timeout(1800)
+    page.goto(ACTIVATION,wait_until="domcontentloaded",timeout=7200)
+    page.wait_for_timeout(900)
+    form = topup_form(page,account)
+    if isinstance(form,str):
+        return form
+    field,btn=form
+    if req["check"]:
+        return "ready"
+    code=req["code"]
+    digest=hashlib.sha256(code.upper().encode()).hexdigest()
+    if db.execute("SELECT 1 FROM attempts WHERE digest=? OR event=?",(digest,req["update"])).fetchone():
+        return "duplicate"
+    field.fill(code)
+    if field.input_value()!=code or page.url.rstrip("/")!=ACTIVATION:
+        return "form"
+    again=topup_form(page,account,code)
+    if isinstance(again,str):
+        return again
+    btn.click(trial=True)
+    if abs(time.time()-req["issued"])>90:
+        return "expired"
+    with db:
+        if not db.execute("INSERT OR IGNORE INTO attempts VALUES(?,?)",(digest,req["update"])).rowcount:
+            return "duplicate"
+    try:
+        old=page.locator("body").inner_text()
+        btn.click(timeout=2500,no_wait_after=True)
+        for _ in range(12):
+            page.wait_for_timeout(400)
+            if urlparse(page.url).netloc!="www.smile.one" or urlparse(page.url).scheme!="https":
+                break
+            msg=page.locator("body").inner_text(timeout=1000)
+            delta="\n".join(x.strip() for x in msg.splitlines() if x.strip() and x.strip() not in old)
+            if re.search(r"invalid code|code (?:has been |is )?(?:already used|expired|invalid)|código (?:de ativação )?(?:inválido|expirado|já utilizado|já usado)",delta,re.I):
+                return "invalid"
+            if re.search(r"(?im)^(?:redeemed successfully|code redeemed successfully|redemption successful|recharge successful|resgate realizado com sucesso|código resgatado com sucesso|recarga efetuada com sucesso)[!. ]*$",delta):
+                return "success"
+    except Exception:
+        pass
+    return "uncertain"
+
+def topup_request(req):
+    import sqlite3
+    from playwright.sync_api import sync_playwright
+    account=os.getenv("SMILE_TOPUP_EMAIL","").strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",account) or not SESSION.is_file() or not DATA.is_dir():
+        return "disabled"
+    if type(req.get("check")) is not bool or type(req.get("update")) is not int or type(req.get("issued")) is not int or abs(time.time()-req["issued"])>90:
+        return "expired"
+    if not req["check"] and not re.fullmatch(r"[a-zA-Z0-9_-]{4,128}",req.get("code","")):
+        return "form"
+    if not MUTEX.acquire(blocking=False):
+        return "busy"
+    try:
+        from contextlib import closing
+        with closing(sqlite3.connect(DATA/"topup.sqlite3")) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS attempts(digest TEXT PRIMARY KEY,event INTEGER UNIQUE)")
+            with sync_playwright() as pw:
+                browser=pw.chromium.launch(headless=True)
+                try:
+                    ctx=browser.new_context(storage_state=str(SESSION),locale="pt-BR",viewport={"width":1280,"height":900})
+                    return run_voucher(ctx.new_page(),account,req,db)
+                finally:
+                    browser.close()
+    finally:
+        MUTEX.release()
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -711,6 +806,18 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {"ok": False})
 
     def do_POST(self):
+        if self.path == "/top-up":
+            key=os.getenv("NV_TOPUP_KEY","").strip()
+            if not re.fullmatch("[a-f0-9]{64}",key) or key==TOKEN or not hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+key):
+                return self.reply(401,{"ok":False})
+            try:
+                n=int(self.headers.get("Content-Length","0"))
+                if not 0<n<=512:
+                    return self.reply(400,{"ok":False})
+                result=topup_request(json.loads(self.rfile.read(n)))
+            except Exception:
+                result="uncertain"
+            return self.reply(200,{"status":result})
         if not self.auth():
             return self.reply(401, {"ok": False})
         if self.path == "/wake":
