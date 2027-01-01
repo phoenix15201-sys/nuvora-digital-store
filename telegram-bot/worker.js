@@ -241,6 +241,29 @@ const nvMenu = ownerMode=>[
   "/setcatphoto • /delcatphoto • /needid • /rkcheck • /resolve"]:[]),
   "/myid • /cancel"
 ].join("\n");
+function pricePages(items,category){
+  const title="💎 NUVORA • Price List\n"+category+"\n";
+  const footer="\n\n@Nuvoraa_bot";
+  const lines=items.filter(p=>p.category===category).map(p=>p.name+" • "+money(p.price));
+  if(!lines.length)return [];
+  let body=title;
+  const pages=[];
+  for(const line of lines){
+    if(body.length+line.length+footer.length>3500){
+      pages.push(body+footer);
+      body=title;
+    }
+    body+="\n"+line;
+  }
+  pages.push(body+footer);
+  return pages;
+}
+async function priceDigest(pages){
+  const bytes=new TextEncoder().encode(JSON.stringify(pages));
+  const hash=await crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+}
+
 function nvStaff(e,id,p){
   return owner(e)===id||((p.removed||[]).includes(id)?false:allowed(e,id)||(p.added||[]).includes(id));
 }
@@ -866,7 +889,7 @@ if (
     if(admin&&cmd==="/admin")return say(nvMenu(isOwner),[
       [btn("Direct orders","/directpending"),btn("Deposits","/pending")],
       [btn("Catalog","/catalog"),btn("Coin costs","/costs")],
-      ...(isOwner?[[btn("Bulk add","/bulkadd"),btn("Bulk coin","/bulkcoin")],[btn("Pricing help","/pricehelp"),btn("Settings","/settings")]]:[]),
+      ...(isOwner?[[btn("📣 Post category prices","/postprices")],[btn("Bulk add","/bulkadd"),btn("Bulk coin","/bulkcoin")],[btn("Pricing help","/pricehelp"),btn("Settings","/settings")]]:[]),
       [btn("Web orders","/weborders"),btn("Admin login","/webadminlogin")],home]);
     if(admin&&cmd==="/queue"){
       const q=await api(e,"nv_queue"),direct=await ledger(e,{uid:id,op:"queue"});
@@ -904,7 +927,7 @@ if (
       try{const j=await api(e,"nv_backup");return say("Saved "+j.name);}
       catch{return say("Check Drive and backup permissions. Backup cooldown is 10 minutes.");}
     }
-    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3 • Online");
+    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3.1 • Online");
     if(admin&&cmd==="/pricehelp")return say("/bulkadd Category\nItem | 7300\nItem 2 | 14500\n\n/bulkcoin Category\nItem | 71.3\nItem 2 | 141.5\n\n/setprice Category | Item | 7300\n/setcoin PRODUCT_ID 71.3\n/raise Category | 5\n/addprice Category | -300\n/delitem PRODUCT_ID • hide only\n/showitem PRODUCT_ID\n/delcat Category • hide category\n/showcat Category • reactivate all items");
     if(isOwner&&cmd==="/settings")return say("/setpay payment details\n/setwelcome welcome message\n/addadmin TelegramID\n/removeadmin TelegramID\n/admins\n/setcatphoto Category (photo caption)\n/delcatphoto Category\n/needid Category | yes or no (manual products only)");
     if(isOwner&&cmd==="/admins")return say("Owner "+owner(e)+"\nAdmins "+[...new Set([...(e.ADMIN_IDS||"").split(",").map(x=>x.trim()),...(prefs.added||[])])].filter(x=>x&&x!==id&&nvStaff(e,x,prefs)).join(", "));
@@ -1030,18 +1053,19 @@ if (
       return say(o.oid+" • Pending admin review\n"+o.name+" • "+money(o.price)+"\n/orders • Do not pay again.",[home]);
     }
     if (nav && valid) await reset();
-    if (cmd==="/start" || cmd==="/cancel") {
+    if (["/start","/menu","/cancel"].includes(cmd)) {
       await reset();
-      if(!(await s.get("removedKeyboardV3"))){
-        try {
-          const m=await bot(e,"sendMessage",{chat_id:id,text:"🛍 NUVORA",disable_notification:true,reply_markup:{remove_keyboard:true}});
-          await s.put("removedKeyboardV3",true);
-          if(m?.message_id)await bot(e,"deleteMessage",{chat_id:id,message_id:m.message_id}).catch(()=>{});
-        }catch{}
-      }
-      return this.handle({...d,text:"/shop",cb:true});
+      return bot(e,"sendMessage",{
+        chat_id:id,
+        text:"💎 NUVORA • Digital Store\n"+(e.WELCOME||"အောက်က ခလုတ်တွေထဲက ရွေးပါ။"),
+        reply_markup:{
+          keyboard:[["🛍️ SHOP"],["💳 MY BALANCE","💰 DEPOSIT"],["📦 MY ORDERS","🎧 SUPPORT"]]
+            .map(row=>row.map(text=>({text}))),
+          resize_keyboard:true,is_persistent:true,one_time_keyboard:false
+        }
+      });
     }
-    if (cmd==="/menu"||cmd==="/help") {
+    if (cmd==="/help") {
       await reset();
       return say(
         "💎 NUVORA  /  Digital Store\n" +
@@ -1214,47 +1238,77 @@ if (
         });
         return say(await (await relay({ unblock: a })).text());
       }
-      if (isOwner && cmd === "/postprices") {
-        if (
-          !/^(@[a-zA-Z0-9_]{5,32}|-100[0-9]{6,})$/.test(e.PRICE_CHANNEL || "")
-        )
-          return say("Set PRICE_CHANNEL first");
-        const key = nonce();
-        await save({ key, channel: e.PRICE_CHANNEL });
-        return say("Publish all active prices to " + e.PRICE_CHANNEL + "?", [
-          [btn("Publish", "post:" + key)],
-          home,
-        ]);
-      }
-      if (
-        isOwner &&
-        valid &&
-        d.cb &&
-        st.channel &&
-        st.channel === e.PRICE_CHANNEL &&
-        t === "post:" + st.key
-      ) {
-        await reset();
-        const list = (await api(e, "pricing_state")).products.filter(
-          (i) => i.active && Number.isSafeInteger(i.price) && i.price > 0,
+      if (isOwner && (cmd==="/postprices" || (d.cb && /^pp:/.test(t)))) {
+        const channel=e.PRICE_CHANNEL;
+        if(!/^(@[a-zA-Z0-9_]{5,32}|-100[0-9]{6,})$/.test(channel||""))
+          return say("Set PRICE_CHANNEL first.");
+        const list=async()=>(await api(e,"pricing_state")).products.filter(
+          p=>p.active && Number.isSafeInteger(p.price) && p.price>0 && p.category?.trim()
         );
-        let text = "💎 NUVORA • Price List",
-          cat = "";
-        for (const i of list) {
-          const line =
-            (cat === i.category ? "" : "\n\n" + i.category) +
-            "\n" +
-            i.name +
-            " • " +
-            money(i.price);
-          if (text.length + line.length > 3600) {
-            await send(e, st.channel, text);
-            text = "💎 NUVORA" + (cat === i.category ? "\n" + cat : "");
+        const showPicker=async(categories,page=0)=>{
+          const key=nonce(),size=12,start=page*size;
+          const rows=categories.slice(start,start+size).map((cat,n)=>[btn(cat,"pp:pick:"+key+":"+(start+n))]);
+          if(!rows.length)return say("No active prices. Check /catalog.");
+          const arrows=[];
+          if(start>0)arrows.push(btn("‹ Prev","pp:list:"+key+":"+(page-1)));
+          if(start+size<categories.length)arrows.push(btn("Next ›","pp:list:"+key+":"+(page+1)));
+          if(arrows.length)rows.push(arrows);
+          rows.push([btn("Cancel","pp:cancel:"+key)]);
+          await save({step:"pricePicker",categories,channel,key,exp:Date.now()+300000});
+          return say("📣 "+channel+"\nတင်ချင်တဲ့ Category တစ်ခုကို ရွေးပါ။",rows);
+        };
+        const preview=async(items,category,page=0)=>{
+          const pages=pricePages(items,category);
+          if(!pages[page])return say("Prices unavailable. Reopen /postprices.");
+          const key=nonce(),digest=await priceDigest(pages),rows=[],arrows=[];
+          if(page>0)arrows.push(btn("‹ Prev","pp:view:"+key+":"+(page-1)));
+          if(page+1<pages.length)arrows.push(btn("Next ›","pp:view:"+key+":"+(page+1)));
+          if(arrows.length)rows.push(arrows);
+          rows.push([btn("📣 Publish • "+pages.length+" post"+(pages.length===1?"":"s"),"pp:send:"+key)]);
+          rows.push([btn("Change category","pp:back:"+key),btn("Cancel","pp:cancel:"+key)]);
+          await save({step:"pricePreview",key,digest,channel,category,exp:Date.now()+300000});
+          return say("Preview • "+channel+" • "+(page+1)+"/"+pages.length+"\n\n"+pages[page],rows);
+        };
+        if(cmd==="/postprices"){
+          await reset();
+          const items=await list();
+          if(args.trim()){
+            let selected;
+            try{selected=nvCategory(items,args.trim())}catch(err){return say(err.message+" Try /postprices.");}
+            return preview(items,selected);
           }
-          text += line;          cat = i.category;
+          return showPicker([...new Set(items.map(p=>p.category))]);
         }
-        await send(e, st.channel, text + "\n\n@Nuvoraa_bot");
-        return say("Published");
+        const [,action,key,index]=t.split(":");
+        if(!valid||!["pricePicker","pricePreview"].includes(st.step)||st.key!==key||st.channel!==channel)
+          return say("Expired or already used. Check the channel first.");
+        if(action==="cancel"){await reset();return say("Cancelled. Nothing published.");}
+        if(action==="back")return showPicker([...new Set((await list()).map(p=>p.category))]);
+        if(st.step==="pricePicker" && /^\d+$/.test(index)){
+          if(action==="list")return showPicker(st.categories,Number(index));
+          if(action==="pick" && st.categories[index])return preview(await list(),st.categories[index]);
+        }
+        if(st.step!=="pricePreview"||!["send","view"].includes(action))return;
+        const items=await list(),pages=pricePages(items,st.category);
+        if(!pages.length||await priceDigest(pages)!==st.digest){
+          await reset();
+          return say("Prices changed. Nothing published. Reopen /postprices.");
+        }
+        if(action==="view")return preview(items,st.category,Number(index));
+        const locked=await s.transaction(async tx=>{
+          const current=await tx.get("state");
+          if(current?.step!=="pricePreview"||current.key!==key||current.exp<=Date.now()||
+             current.channel!==channel||current.digest!==st.digest)return false;
+          await tx.delete("state");return true;
+        });
+        if(!locked)return say("Expired or already used. Check the channel first.");
+        let sent=0;
+        try{
+          for(const page of pages){await send(e,channel,page);sent++;}
+        }catch{
+          return say("Confirmed "+sent+"/"+pages.length+" posts. Check "+channel+" before retrying.");
+        }
+        return say("✅ Published • "+st.category+" • "+sent+" post(s) • "+channel);
       }
       const depAction=d.cb&&/^dep(ok|no):DEP-(?:[A-F0-9]{8}|[A-F0-9]{16})$/.test(t);
       const finalDep=d.cb&&t.startsWith("depconfirm:");
