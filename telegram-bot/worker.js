@@ -372,11 +372,17 @@ async function topUp(e,m,uid,update,balanceOnly=false){
   const reply=async text=>{
     if(await authorized())return bot(e,"sendMessage",{chat_id:uid,text,protect_content:true}).catch(()=>{});
   };
-  let code="",check=true;
+  let code="",check=true,retry=false;
   if(!balanceOnly){
     const erase=await bot(e,"deleteMessage",{chat_id:uid,message_id:m.message_id}).catch(()=>null);
     if(!erase)return reply("Delete the message manually. No submission.");
-    const match=/^\.top-up[ \t]+([a-z0-9_-]{4,128})$/i.exec(m.text.trim());
+    const recovery=/^\.top-up[ \t]+retry-confirm[ \t]+([a-z0-9_-]{4,128})$/i.exec(m.text.trim());
+    if(/^\.top-up\s+retry(?:-confirm)?(?:\s|$)/i.test(m.text.trim())){
+      if(uid!==owner(e))return reply("Owner only.");
+      if(!recovery)return reply("Check Smile.One history first. Only if no credit or pending transaction: .top-up retry-confirm CODE • one real submission.");
+      retry=true;
+    }
+    const match=recovery||/^\.top-up[ \t]+([a-z0-9_-]{4,128})$/i.exec(m.text.trim());
     if(!match||m.forward_origin||m.via_bot||m.is_automatic_forward)return reply("Send directly • .top-up check or .top-up CODE");
     code=match[1];
     check=code.toLowerCase()==="check";
@@ -392,14 +398,16 @@ async function topUp(e,m,uid,update,balanceOnly=false){
     ["account","Login or account mismatch. No submission."],
     ["form","Redeem form unavailable. No submission."],
     ["invalid","Smile.One rejected the code. Check history."],
+    ["balance_guard","Retry stopped. Balance changed or unavailable. Check .balance and Smile.One."],
+    ["ineligible","Only the original single pre-upgrade attempt is eligible. No submission."],
     ["duplicate","Code already attempted. No new submission."],
     ["expired","Expired request. Check history."]
   ]);
   const warning=check?"Balance check unavailable. No submission.":"⚠️ Recharge not confirmed. Check history. Do not resend.";
   try{
     if(!await authorized())return;
-    const r=await fetch(base+"/top-up",{method:"POST",redirect:"manual",headers:{"Authorization":"Bearer "+e.NV_TOPUP_KEY,"Content-Type":"application/json"},
-      body:JSON.stringify({check,code:check?"":code,update,issued:balanceOnly?Math.floor(Date.now()/1000):m.date}),signal:AbortSignal.timeout(24000)});
+    const r=await fetch(base+(retry?"/top-up/retry-once":"/top-up"),{method:"POST",redirect:"manual",headers:{"Authorization":"Bearer "+e.NV_TOPUP_KEY,"Content-Type":"application/json"},
+      body:JSON.stringify({ownerConfirmed:retry&&uid===owner(e),check,code:check?"":code,update,issued:balanceOnly?Math.floor(Date.now()/1000):m.date}),signal:AbortSignal.timeout(24000)});
     if(!r.ok)return reply("Railway HTTP "+r.status+" • "+warning);
     const j=await r.json();
     const amount=typeof j.balance==="string" && /^\d{1,7}(?:\.\d{1,2})?$/.test(j.balance)?j.balance:null;
@@ -1008,7 +1016,7 @@ if (
       try{const j=await api(e,"nv_backup");return say("Saved "+j.name);}
       catch{return say("Check Drive and backup permissions. Backup cooldown is 10 minutes.");}
     }
-    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3.5 • Online");
+    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3.6 • Online");
     if(admin&&cmd==="/pricehelp")return say("/bulkadd Category\nItem | 7300\nItem 2 | 14500\n\n/bulkcoin Category\nItem | 71.3\nItem 2 | 141.5\n\n/setprice Category | Item | 7300\n/setcoin PRODUCT_ID 71.3\n/raise Category | 5\n/addprice Category | -300\n/delitem PRODUCT_ID • hide only\n/showitem PRODUCT_ID\n/delcat Category • hide category\n/showcat Category • reactivate all items");
     if(isOwner&&cmd==="/settings")return say("/setpay payment details\n/setwelcome welcome message\n/addadmin TelegramID\n/removeadmin TelegramID\n/admins\n/setcatphoto Category (photo caption)\n/delcatphoto Category\n/needid Category | yes or no (manual products only)");
     if(isOwner&&cmd==="/admins")return say("Owner "+owner(e)+"\nAdmins "+[...new Set([...(e.ADMIN_IDS||"").split(",").map(x=>x.trim()),...(prefs.added||[])])].filter(x=>x&&x!==id&&nvStaff(e,x,prefs)).join(", "));
