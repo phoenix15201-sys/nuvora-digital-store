@@ -670,7 +670,7 @@ if (
         if ((await post(e, "relay", { gate: true })).ok) await this.handle(d);
       } catch (err) {
         await s.put("adminLastError",new Date().toISOString()+" "+(/^[a-zA-Z_]{2,32}$/.test(err.message)?err.message:"request failed"));
-        if(err.message==="PRIOR_ORDER"){await send(e,d.id,"Previous matching order is still under review or recently delivered. Check /orders or /support. Do not pay again.").catch(()=>{});continue;}
+        if(err.message==="PRIOR_ORDER"){await alert(e,"Duplicate blocked • Customer "+d.id+" • Check /rkorders before taking action.");await send(e,d.id,"Previous matching order is still under review or recently delivered. Check /orders or /support. Do not pay again.").catch(()=>{});continue;}
         const hint = {
           WAIT_15: "Wait 15 seconds and reopen /shop.",
           PRICE_CHANGED: "Check current price or coin setup. Reopen /shop.",
@@ -890,7 +890,34 @@ if (
       [btn("Direct orders","/directpending"),btn("Deposits","/pending")],
       [btn("Catalog","/catalog"),btn("Coin costs","/costs")],
       ...(isOwner?[[btn("📣 Post category prices","/postprices")],[btn("Bulk add","/bulkadd"),btn("Bulk coin","/bulkcoin")],[btn("Pricing help","/pricehelp"),btn("Settings","/settings")]]:[]),
+      [btn("Smile Wallet orders","/rkorders")],
       [btn("Web orders","/weborders"),btn("Admin login","/webadminlogin")],home]);
+    if(admin&&cmd==="/rkorders"){
+      const offset=/^\d{1,6}$/.test(a)?Number(a):0;
+      const q=await api(e,"nv_rk_list",{offset});
+      const rows=q.orders.map(o=>[btn(o.status+" • "+o.id,"/rkorder "+o.id)]);
+      if(q.more)rows.push([btn("Next ›","/rkorders "+(offset+6))]);
+      return say(["Smile Wallet orders",...q.orders.map(o=>o.id+" • "+o.name+" • "+money(o.total)+" • "+o.status),q.orders.length?"Select an order.":"No orders."].join("\n"),[...rows,home]);
+    }
+    if(admin&&["/rkorder","/rk_declined"].includes(cmd)){
+      const oid=(a||"").toUpperCase();
+      if(!/^W[A-F0-9]{16}$/.test(oid))return say("Select a Wallet order in /rkorders.");
+      const o=(await api(e,"nv_rk_list",{id:oid})).orders[0];
+      if(!o)return say("Order not found. /rkorders");
+      const info=[o.id,o.status,o.time,o.name+" • "+money(o.total),o.game+" ("+o.zone+")","Customer "+o.uid].join("\n");
+      const back=[btn("Back to orders","/rkorders")];
+      if(!isOwner||!o.reviewable)return say(info,[back]);
+      if(cmd==="/rkorder")return say(info,[[btn("Review decline","/rk_declined "+oid)],back]);
+      const proof=crypto.randomUUID().slice(0,12);
+      await save({step:"declineRK",proof,oid,at:o.at,exp:Date.now()+120000});
+      return say(info+"\nCheck Smile.One history first. Confirm only if purchase failed and no diamonds arrived. This releases the reservation and allows a new purchase.",[[btn("Verified failed • No delivery","rkd:"+proof)],[btn("Cancel","/cancel")]]);
+    }
+    if(d.cb&&isOwner&&t.startsWith("rkd:")){
+      if(!valid||st.step!=="declineRK"||t!=="rkd:"+st.proof)return say("Expired. /rkorders");
+      await reset();
+      const r=await api(e,"nv_rk_decline",{actor:id,id:st.oid,at:st.at,confirmNoDelivery:true});
+      return say(r.changed?st.oid+" • rk_declined • Reservation released.":r.reason,[[btn("Orders","/rkorders")]]);
+    }
     if(admin&&cmd==="/queue"){
       const q=await api(e,"nv_queue"),direct=await ledger(e,{uid:id,op:"queue"});
       return say("Web pending "+q.pending+" • Approved "+q.approved+" • Deposits "+q.deposits+" • Direct open "+(direct.jobs?.length===6?"6+":direct.jobs?.length??"?"),[[btn("Direct","/directpending"),btn("Deposits","/pending")],[btn("Web","/weborders")]]);
@@ -927,7 +954,7 @@ if (
       try{const j=await api(e,"nv_backup");return say("Saved "+j.name);}
       catch{return say("Check Drive and backup permissions. Backup cooldown is 10 minutes.");}
     }
-    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3.1 • Online");
+    if(admin&&cmd==="/ping")return say("NUVORA • Admin v3.2 • Online");
     if(admin&&cmd==="/pricehelp")return say("/bulkadd Category\nItem | 7300\nItem 2 | 14500\n\n/bulkcoin Category\nItem | 71.3\nItem 2 | 141.5\n\n/setprice Category | Item | 7300\n/setcoin PRODUCT_ID 71.3\n/raise Category | 5\n/addprice Category | -300\n/delitem PRODUCT_ID • hide only\n/showitem PRODUCT_ID\n/delcat Category • hide category\n/showcat Category • reactivate all items");
     if(isOwner&&cmd==="/settings")return say("/setpay payment details\n/setwelcome welcome message\n/addadmin TelegramID\n/removeadmin TelegramID\n/admins\n/setcatphoto Category (photo caption)\n/delcatphoto Category\n/needid Category | yes or no (manual products only)");
     if(isOwner&&cmd==="/admins")return say("Owner "+owner(e)+"\nAdmins "+[...new Set([...(e.ADMIN_IDS||"").split(",").map(x=>x.trim()),...(prefs.added||[])])].filter(x=>x&&x!==id&&nvStaff(e,x,prefs)).join(", "));
@@ -1093,7 +1120,7 @@ if (
       const direct=recent.jobs.map(o=>o.oid+" • "+o.name.slice(0,75)+" • "+money(o.price)+" • "+o.status).join("\n");
       const j = await api(e, "get_my_orders", { telegram_id: id }).catch(()=>({orders:null}));
       return say(
-        (direct?"Direct Buy • latest 8\n"+direct+"\n\n":"")+"Wallet orders\n" +
+        (direct?"Direct Buy • latest 8\n"+direct+"\n\n":"")+(j.smile?.length?"Smile Wallet\n"+j.smile.map(o=>o.order_id+" • "+o.product_name+" • "+money(o.amount)+" • "+o.status).join("\n")+"\n\n":"")+"Wallet orders\n" +
           (j.orders===null?"Unavailable":j.orders
             .map(
               (o) =>
@@ -1410,6 +1437,7 @@ if (
         const n=/^\d{1,5}$/.test(a)?Number(a):0,part=all.slice(n,n+8);
         const rows=part.map(o=>[btn(o.label+" • "+o.id,"wv:"+o.id)]);
         if(n+8<all.length)rows.push([btn("Next ›","/weborders "+(n+8))]);
+        rows.unshift([btn("Smile Wallet • "+(j.smile??"")+" open","/rkorders")]);
         return say(["Web orders • "+j.pending.length+" pending receipts • "+j.manual.length+" paid for manual delivery",
           ...part.map(o=>o.id+" • "+money(o.total)), "Tap to resend to the Telegram owner inbox."].join("\n"),rows);
       }
