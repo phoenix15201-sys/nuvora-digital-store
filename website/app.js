@@ -227,7 +227,29 @@
     localStorage.setItem('nuvora-last-order-key',key);
   }
   async function checkout(entries,review,onSuccess){review.replaceChildren(node('h3','NUVORA Checkout'));review.hidden=false;const latestPromise=loadCatalogue(true).catch(()=>({live:false,rows:[]}));const config=await fetch(webApi+'?action=web_config',{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.json()).catch(()=>null);if(!config?.enabled){review.append(node('p','Web checkout is not open. Do not transfer money.'));return;}const latest=await latestPromise;if(!latest.live||!entries.length){review.append(node('p','Live catalogue unavailable. Do not transfer money.'));return;}const selected=entries.map(e=>({p:latest.rows.find(p=>p.product_id===e.p.product_id),ids:e.ids,old:e.p}));if(selected.some(e=>!e.p||e.p.price!==e.old.price||!Number.isSafeInteger(e.p.price)||e.p.price<=0)){review.append(node('p','Price or availability changed. Reopen catalogue and select again.'));return;}if(selected.length>10){review.append(node('p','Maximum 10 line items per order.'));return;}
-  const form=node('form');form.className='web-checkout';review.append(form);const fields=[];let total=0;const totalLine=node('h3');function refresh(){total=fields.reduce((a,f)=>a+f.p.price*Number(f.qty.value),0);totalLine.textContent='Total: '+total.toLocaleString()+' Ks';}function field(label,attrs={},parent=form){const l=node('label',label),n=node('input');Object.assign(n,attrs);l.append(n);parent.append(l);return n;}for(const e of selected){const box=node('fieldset');box.append(node('legend',e.p.product_name+' · '+e.p.price.toLocaleString()+' Ks'));const qty=field('Quantity',{type:'number',min:'1',max:'10',value:'1',required:true},box);qty.oninput=refresh;const fashion=e.p.product_id.startsWith('fashion-');if(fashion)box.append(node('p','Fixed size — confirm fit with admin'));const game=e.ids[0]?.split(': ').slice(1).join(': ')||'',server=e.ids[1]?.split(': ').slice(1).join(': ')||'';const section=productSection(e.p);const needsGame=!fashion&&!isPremium(e.p);const gameField=needsGame?field(section==='PUBG Mobile'?'Player ID':'Game ID',{value:game,required:true,inputMode:'numeric',pattern:'[0-9]+',maxLength:32},box):null;const serverField=needsGame&&section!=='PUBG Mobile'?field('Server / Zone ID',{value:server,required:true,inputMode:'numeric',pattern:'[0-9]+',maxLength:32},box):null;fields.push({p:e.p,qty,gameField,serverField,fashion});form.append(box);}form.append(totalLine);refresh();let contact,name,address;if(fields.some(f=>f.fashion)){contact=field('Telegram username or phone',{required:true,maxLength:100});name=field('Fashion recipient name',{required:true,maxLength:100});address=field('Fashion delivery address',{required:true,maxLength:500});form.append(node('p','Delivery fee and stock must be confirmed with admin; listed total excludes delivery.'));}
+  const form=node('form');form.className='web-checkout';review.append(form);const fields=[];let total=0;const totalLine=node('h3');function refresh(){total=fields.reduce((a,f)=>a+f.p.price*Number(f.qty.value),0);totalLine.textContent='Total: '+total.toLocaleString()+' Ks';}function field(label,attrs={},parent=form){const l=node('label',label),n=node('input');Object.assign(n,attrs);l.append(n);parent.append(l);return n;}for(const e of selected){const box=node('fieldset');box.append(node('legend',e.p.product_name+' · '+e.p.price.toLocaleString()+' Ks'));const qty=field('Quantity',{type:'number',min:'1',max:'10',value:'1',required:true},box);qty.oninput=refresh;
+ // NV_UNITS_38
+ const group=node('div'),minus=node('button','−'),plus=node('button','+');
+ group.style.cssText='display:grid;grid-template-columns:48px minmax(54px,1fr) 48px;gap:8px;align-items:center;margin:8px 0';
+ qty.parentNode.after(group);group.append(minus,qty,plus);
+ qty.setAttribute('aria-label','Quantity');qty.style.cssText='text-align:center;width:100%;box-sizing:border-box;min-width:0';
+ const note=node('small');group.after(note);
+ function syncQty(){
+  const n=Number(qty.value);
+  minus.disabled=n<=1;plus.disabled=n>=10;
+  note.textContent=n>1?'× '+n+' · '+(n*e.p.price).toLocaleString()+' Ks · Receipt payment only':'';
+ }
+ for(const [button,delta] of [[minus,-1],[plus,1]]){
+   button.type='button';button.setAttribute('aria-label',delta<0?'Decrease quantity':'Increase quantity');
+   button.style.cssText='min-height:46px;width:48px;padding:0;border-radius:12px;background:#48388f;color:white;font-size:23px';
+   button.onclick=()=>{
+    if(qty.disabled||walletBusy||sent||submit.disabled)return;
+    qty.value=String(Math.max(1,Math.min(10,(parseInt(qty.value,10)||1)+delta)));
+    qty.dispatchEvent(new Event('input',{bubbles:true}));
+   };
+ }
+ qty.addEventListener('input',syncQty);syncQty();
+ const fashion=e.p.product_id.startsWith('fashion-');if(fashion)box.append(node('p','Fixed size — confirm fit with admin'));const game=e.ids[0]?.split(': ').slice(1).join(': ')||'',server=e.ids[1]?.split(': ').slice(1).join(': ')||'';const section=productSection(e.p);const needsGame=!fashion&&!isPremium(e.p);const gameField=needsGame?field(section==='PUBG Mobile'?'Player ID':'Game ID',{value:game,required:true,inputMode:'numeric',pattern:'[0-9]+',maxLength:32},box):null;const serverField=needsGame&&section!=='PUBG Mobile'?field('Server / Zone ID',{value:server,required:true,inputMode:'numeric',pattern:'[0-9]+',maxLength:32},box):null;fields.push({p:e.p,qty,gameField,serverField,fashion});form.append(box);}form.append(totalLine);refresh();let contact,name,address;if(fields.some(f=>f.fashion)){contact=field('Telegram username or phone',{required:true,maxLength:100});name=field('Fashion recipient name',{required:true,maxLength:100});address=field('Fashion delivery address',{required:true,maxLength:500});form.append(node('p','Delivery fee and stock must be confirmed with admin; listed total excludes delivery.'));}
   if(fields.some(f=>isPremium(f.p))){
     form.append(node('p','Your link or redeem code will appear in Orders → Ready on this browser. Keep this browser’s site data until delivery.'));
   }
