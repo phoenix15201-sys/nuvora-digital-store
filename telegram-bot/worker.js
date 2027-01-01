@@ -387,7 +387,7 @@ async function topUp(e,m,uid,update){
   ]);
   const uncertain="⚠️ Recharge not confirmed. Check Smile.One balance and history. Do not resend.";
   try{
-    const r=await fetch(base+"/top-up",{method:"POST",redirect:"error",headers:{"Authorization":"Bearer "+e.NV_TOPUP_KEY,"Content-Type":"application/json"},
+    const r=await fetch(base+"/top-up",{method:"POST",redirect:"manual",headers:{"Authorization":"Bearer "+e.NV_TOPUP_KEY,"Content-Type":"application/json"},
       body:JSON.stringify({check,code:check?"":code,update,issued:m.date}),signal:AbortSignal.timeout(21000)});
     const j=await r.json();
     return reply(r.ok?(states.get(j.status)||uncertain):r.status===401?"Check NV_TOPUP_KEY.":uncertain);
