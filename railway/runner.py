@@ -674,8 +674,8 @@ def debit_proof(page, before, unit):
         verify_url(page)
         check_coin_error(page)
         text=page.locator("body").inner_text(timeout=3000)
-        if is_login_expired(page):
-            raise Hold("Login expired after Buy")
+        # The result page can show Login even with a valid account.
+        # Only the fresh, account-checked balance tab is authoritative here.
         clean=temporary.sub("",text)
         if BAD_RESULT.search(clean) or hard.search(clean):
             return "blocked"
@@ -684,13 +684,15 @@ def debit_proof(page, before, unit):
         if SUCCESS_LINE.search(text) or re.search(r"(?m)^\s*[✓✔✅]\ufe0f?\s*$",text):
             return "success"
         return "message" if urlparse(page.url).path.startswith("/message/") else "waiting"
+    deadline=time.monotonic()+35
     for wait in (450,600,950,1500,2200,3200,4200,5500):
+        if time.monotonic()>deadline: break
         page.wait_for_timeout(wait)
         signal=state()
         if signal=="blocked":
             print("RESULT_BLOCKED",flush=True)
             raise Hold("Conflicting purchase result")
-        if signal in ("pending","waiting"):
+        if signal=="pending":
             print("RESULT_WAIT",signal,flush=True)
             continue
         after=optional_balance(page)
@@ -701,8 +703,8 @@ def debit_proof(page, before, unit):
         signal=state()
         if signal=="blocked":
             raise Hold("Conflicting final result")
-        if signal in ("success","message"):
-            return after,signal
+        if signal in ("success","message","waiting"):
+            return after,("balance" if signal=="waiting" else signal)
     raise Hold("Coin debit not confirmed")
 
 
@@ -720,7 +722,7 @@ def execute_order(page,ctx,j,attempt,progress):
             for part in {p["name"]:p for p in parts}.values():
                 prepare(page,part,quote_only=True)
     start=j.get("resumeAt",0)
-    if type(start) is not int or start not in (0,1) or (start and
+    if type(start) is not int or start not in (0,1,2) or (start and
         (oid!="W7709C32BABB84290" or len(parts)!=5 or j["name"]!="Weekly Pass" or
          str(j["game"])!="726802230" or str(j["zone"])!="8903")):
         raise Hold("Invalid resume request")
@@ -1387,7 +1389,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 BALANCE_388 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
