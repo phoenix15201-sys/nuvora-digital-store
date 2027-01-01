@@ -668,33 +668,41 @@ def debit_proof(page, before, unit):
     # Read only the account balance. Do not refresh or submit the purchase page.
     if before is None or before < unit:
         raise Hold("Missing pre-purchase balance")
-    result=False
-    for wait in (350,550,950,1700,2600):
-        page.wait_for_timeout(wait)
+    temporary=re.compile(r"(?i)\b(?:processing|processando|pending|pendente|loading|aguarde)\b")
+    hard=re.compile(r"(?i)\b(?:error|erro|captcha|denied|expired|falha|inválido|estorno|chargeback|não foi possível|não realizada)\b")
+    def state():
         verify_url(page)
         check_coin_error(page)
-        body=page.locator("body").inner_text(timeout=3000)
-        if is_login_expired(page) or BAD_RESULT.search(body) or re.search(
-            r"(?i)\b(?:error|erro|captcha|denied|expired|falha|inválido|estorno|chargeback|unsuccessful)\b",body):
+        text=page.locator("body").inner_text(timeout=3000)
+        if is_login_expired(page):
+            raise Hold("Login expired after Buy")
+        clean=temporary.sub("",text)
+        if BAD_RESULT.search(clean) or hard.search(clean):
+            return "blocked"
+        if temporary.search(text):
+            return "pending"
+        if SUCCESS_LINE.search(text) or re.search(r"(?m)^\s*[✓✔✅]\ufe0f?\s*$",text):
+            return "success"
+        return "message" if urlparse(page.url).path.startswith("/message/") else "waiting"
+    for wait in (450,600,950,1500,2200,3200,4200,5500):
+        page.wait_for_timeout(wait)
+        signal=state()
+        if signal=="blocked":
+            print("RESULT_BLOCKED",flush=True)
             raise Hold("Conflicting purchase result")
-        result=result or bool(SUCCESS_LINE.search(body) or re.search(r"(?m)^\s*[✓✔✅]\ufe0f?\s*$",body))
-        # A new Smile.One result screen may contain an image-only tick.
-        changed=urlparse(page.url).path.startswith("/message/")
-        if not result and not changed:
+        if signal in ("pending","waiting"):
+            print("RESULT_WAIT",signal,flush=True)
             continue
         after=optional_balance(page)
         if after is None or after==before:
             continue
         if after<0 or before-after!=unit:
             raise Hold("Unexpected Smile Coin movement")
-        verify_url(page)
-        check_coin_error(page)
-        final=page.locator("body").inner_text(timeout=3000)
-        if BAD_RESULT.search(final) or is_login_expired(page) or re.search(r"(?i)\b(?:error|erro|captcha|denied|expired|falha|inválido|estorno|chargeback)\b",final):
+        signal=state()
+        if signal=="blocked":
             raise Hold("Conflicting final result")
-        if not result and not urlparse(page.url).path.startswith("/message/"):
-            raise Hold("Result page changed")
-        return after, "success" if result else "message"
+        if signal in ("success","message"):
+            return after,signal
     raise Hold("Coin debit not confirmed")
 
 
@@ -711,13 +719,19 @@ def execute_order(page,ctx,j,attempt,progress):
         if not (j["category"]=="🌟 Special Bundle" and j["name"]=="Weekly Pass"):
             for part in {p["name"]:p for p in parts}.values():
                 prepare(page,part,quote_only=True)
-    proof=dict(coinVersion=386,attempt=attempt,id=oid,name=j["name"],game=str(j["game"]),zone=str(j["zone"]),cost=float(cost))
+    start=j.get("resumeAt",0)
+    if type(start) is not int or start not in (0,1) or (start and
+        (oid!="W7709C32BABB84290" or len(parts)!=5 or j["name"]!="Weekly Pass" or
+         str(j["game"])!="726802230" or str(j["zone"])!="8903")):
+        raise Hold("Invalid resume request")
+    progress["done"]=start
+    proof=dict(coinVersion=386,resumeAt=start,attempt=attempt,id=oid,name=j["name"],game=str(j["game"]),zone=str(j["zone"]),cost=float(cost))
     proofs=[]
     last_balance=None
     wp_multi=multi and j["category"]=="🌟 Special Bundle" and j["name"]=="Weekly Pass"
     previous=None
-    for idx,part in enumerate(parts):
-        nick,unit,buy,check=prepare(page,part,previous=previous or False) if wp_multi and idx else prepare(page,part)
+    for idx,part in enumerate(parts[start:],start):
+        nick,unit,buy,check=prepare(page,part,previous=previous or False) if wp_multi and idx>start else prepare(page,part)
         before=optional_balance(page)
         if before is None or not before.is_finite() or unit!=amount(part["cost"]):
             raise Hold("Cannot verify price or balance")
@@ -725,7 +739,7 @@ def execute_order(page,ctx,j,attempt,progress):
             raise Hold("Other balance activity")
         if before<sum(amount(x["cost"]) for x in parts[idx:]):
             raise InsufficientCoin("Insufficient balance for remaining units")
-        if idx==0:
+        if idx==start:
             if not gas("claim",**proof,rail=True,afterReceipt=True,plan=j.get("plan") or []).get("claimed"):
                 raise Hold("Claim refused")
             progress["claimed"]=True
@@ -751,9 +765,9 @@ def execute_order(page,ctx,j,attempt,progress):
                 raise Hold("Result player mismatch")
         entry=dict(index=idx,before=str(before),after=str(after),signal=signal)
         proofs.append(entry)
-        progress["done"]=len(proofs)
         if multi and not gas("part_done",**proof,index=idx,coinProof=entry).get("recorded"):
             raise Hold("Debit not recorded")
+        progress["done"]=start+len(proofs)
         print("COIN_VERIFIED",idx+1,"of",len(parts),signal,flush=True)
     proof.update(confirm=True,coinProofs=proofs)
     try:
@@ -1373,7 +1387,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
