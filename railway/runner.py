@@ -752,6 +752,13 @@ def probe_activation(page,field,btn,db):
             "attempts":db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]}
 
 
+def init_recovery(db):
+    # Snapshot the single pre-upgrade attempt once. Never enroll new codes.
+    with db:
+        db.execute("CREATE TABLE IF NOT EXISTS legacy_retry(slot INTEGER PRIMARY KEY CHECK(slot=1),digest TEXT,event INTEGER UNIQUE)")
+        db.execute("""INSERT OR IGNORE INTO legacy_retry(slot,digest)
+                      SELECT 1,CASE WHEN count(*)=1 THEN min(digest) END FROM attempts""")
+
 def run_voucher(page, account, req, db):
     import hashlib
     started=time.monotonic()
@@ -766,7 +773,20 @@ def run_voucher(page, account, req, db):
         return probe_activation(page,field,btn,db)
     code=req["code"]
     digest=hashlib.sha256(code.upper().encode()).hexdigest()
-    if db.execute("SELECT 1 FROM attempts WHERE digest=? OR event=?",(digest,req["update"])).fetchone():
+    init_recovery(db)
+    retry=req.get("recover") is True
+    if retry:
+        previous=db.execute("SELECT digest,event FROM legacy_retry WHERE slot=1").fetchone()
+        if not previous or previous[0]!=digest or not db.execute("SELECT 1 FROM attempts WHERE digest=?",(digest,)).fetchone():
+            return "ineligible"
+        if previous[1] is not None or db.execute("SELECT 1 FROM attempts WHERE event=?",(req["update"],)).fetchone():
+            return "duplicate"
+        balance=coin_read(page,account,started+11)
+        if balance is None or Decimal(balance)!=Decimal("36.6"):
+            return "balance_guard"
+        if isinstance(topup_form(page,account),str):
+            return "account"
+    elif db.execute("SELECT 1 FROM attempts WHERE digest=? OR event=?",(digest,req["update"])).fetchone() or db.execute("SELECT 1 FROM legacy_retry WHERE event=?",(req["update"],)).fetchone():
         return "duplicate"
     field.fill(code)
     page.wait_for_timeout(300)
@@ -779,7 +799,10 @@ def run_voucher(page, account, req, db):
     if abs(time.time()-req["issued"])>90:
         return "expired"
     with db:
-        if not db.execute("INSERT OR IGNORE INTO attempts VALUES(?,?)",(digest,req["update"])).rowcount:
+        if retry:
+            if not db.execute("UPDATE legacy_retry SET event=? WHERE slot=1 AND digest=? AND event IS NULL",(req["update"],digest)).rowcount:
+                return "duplicate"
+        elif not db.execute("INSERT OR IGNORE INTO attempts VALUES(?,?)",(digest,req["update"])).rowcount:
             return "duplicate"
     try:
         old=page.locator("body").inner_text()
@@ -929,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {"ok": False})
 
     def do_POST(self):
-        if self.path == "/top-up":
+        if self.path in ("/top-up","/top-up/retry-once"):
             key=os.getenv("NV_TOPUP_KEY","").strip()
             if not re.fullmatch("[a-f0-9]{64}",key) or key==TOKEN or not hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+key):
                 return self.reply(401,{"ok":False})
@@ -938,6 +961,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<n<=512:
                     return self.reply(400,{"ok":False})
                 data=json.loads(self.rfile.read(n))
+                data["recover"]=self.path=="/top-up/retry-once"
+                if data["recover"] and (data.get("check") is not False or data.get("ownerConfirmed") is not True):
+                    return self.reply(400,{"status":"ineligible"})
                 print("TOPUP","check" if data.get("check") else "redeem",flush=True)
                 result=topup_request(data)
             except Exception as exc:
@@ -987,7 +1013,7 @@ if __name__ == "__main__":
         except Exception as e:
             print("Cookie load error:", type(e).__name__, flush=True)       
 
-    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_ADMIN_35 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
+    print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_RETRY_36 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=keep_alive_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
