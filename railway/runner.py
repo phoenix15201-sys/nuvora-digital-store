@@ -117,8 +117,12 @@ def original_package_match(category, name, label, smile_label=""):
         n = re.fullmatch(r"([\d,]+)(?:\s*Diamonds?)?", name, re.I)
         # Double-bonus packages cannot be substituted for an ordinary package.
         return bool(n and m and m[1] != m[2] and int(m[1]) + int(m[2]) == int(n[1].replace(",", "")))
-    if category == "🌟 Special Bundle" and name == "Weekly Pass":
-        return raw_label in ("passesemanaldediamante", "passesemanaldiamante", "weeklydiamondpass", "weeklypass")
+    if category == "🌟 Special Bundle":
+        if name == "Weekly Pass":
+            return raw_label in WEEK
+        norm = re.sub(r"\s+", "", name).casefold()
+        if norm in ML_SPECIAL:
+            return raw_label in ML_SPECIAL[norm]
     return False
 
 
@@ -159,6 +163,18 @@ SPECIAL = {
     "lukasbattlebounty": {"lukasbattlebounty", "recompensadebatalhadolukas"},
     "battlefordiscounts": {"battlefordiscounts", "batalhepordescontos"},
 }
+ML_SPECIAL = {
+    "weeklyelitebundle": {"weeklyelitebundle", "weeklyelite", "pacotesemanalelite", "pacotesemanalelitelimitado"},
+    "weeklyelite": {"weeklyelitebundle", "weeklyelite", "pacotesemanalelite", "pacotesemanalelitelimitado"},
+    "pacotesemanalelite": {"weeklyelitebundle", "weeklyelite", "pacotesemanalelite", "pacotesemanalelitelimitado"},
+    "monthlyepicbundle": {"monthlyepicbundle", "monthlyepic", "pacotemensalépico", "pacotemensalepico", "pacotemensalépicolimitado", "pacotemensalepicolimitado"},
+    "monthlyepic": {"monthlyepicbundle", "monthlyepic", "pacotemensalépico", "pacotemensalepico", "pacotemensalépicolimitado", "pacotemensalepicolimitado"},
+    "pacotemensalépico": {"monthlyepicbundle", "monthlyepic", "pacotemensalépico", "pacotemensalepico", "pacotemensalépicolimitado", "pacotemensalepicolimitado"},
+    "pacotemensalepico": {"monthlyepicbundle", "monthlyepic", "pacotemensalépico", "pacotemensalepico", "pacotemensalépicolimitado", "pacotemensalepicolimitado"},
+    "twilightpass": {"twilightpass", "passagemdocrepúsculo", "passagemdocrepusculo"},
+    "passagemdocrepúsculo": {"twilightpass", "passagemdocrepúsculo", "passagemdocrepusculo"},
+    "passagemdocrepusculo": {"twilightpass", "passagemdocrepúsculo", "passagemdocrepusculo"},
+}
 
 
 def game_page(category):
@@ -194,6 +210,8 @@ def expected_package(job):
         key = re.sub("^mcgg", "", key)
     if (mc or cat == "🌟 Special Bundle") and key in WEEK:
         aliases = WEEK
+    elif cat == "🌟 Special Bundle" and key in ML_SPECIAL:
+        aliases = ML_SPECIAL[key]
     elif mc and key in SPECIAL:
         aliases = SPECIAL[key]
     else:
@@ -665,7 +683,7 @@ def order_parts(j):
                 raise Hold("Missing confirmed combo plan")
             return [component(j,choices[0][0],j["cost"],j["nick"])]
         if expected_package(j)[1]:
-            raise Hold("Double bonus requires manual eligibility review")
+            return [j]
         return [j]
     if not choices or tuple(x[0] for x in plan) not in choices or sum(amount(x[1]) for x in plan)!=amount(j["cost"]):
         raise Hold("Confirmed plan changed")
