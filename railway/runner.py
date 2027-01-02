@@ -954,7 +954,8 @@ def keep_alive_once():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            all_expired = True
+            any_ok = False
+            saw_expired = False
             for slot in range(1, SESSION_SLOTS + 1):
                 sp = slot_path(slot)
                 if not sp.is_file():
@@ -962,17 +963,19 @@ def keep_alive_once():
                 ctx = browser.new_context(storage_state=str(sp), locale="pt-BR", viewport={"width": 1280, "height": 900})
                 try:
                     page = ctx.new_page()
-                    page.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
+                    page.route("**/*", lambda route: route.abort() if route.request.resource_type in ("image", "font", "media") else route.continue_())
+                    page.goto(PAGE, wait_until="domcontentloaded", timeout=60000)
                     check_game_page(page, PAGE)
-                    page.locator('#user_id, input[placeholder="User ID" i]').first.wait_for(state="visible", timeout=18000)
+                    page.locator('#user_id, input[placeholder="User ID" i]').first.wait_for(state="visible", timeout=45000)
                     try:
                         wait_quote_login(page, PAGE)
                     except Hold as error:
                         if str(error) != "Smile login expired":
                             raise
+                        saw_expired = True
                         print(f"Keep-alive EXPIRED: session-{slot}", flush=True)
                         continue
-                    all_expired = False
+                    any_ok = True
                     # Always save refreshed cookies when main game page login is valid.
                     write_state(clean_state(ctx.storage_state()), slot=slot)
                     if KEEP_ALIVE_CHECK_ACTIVATION:
@@ -986,11 +989,13 @@ def keep_alive_once():
                     print(f"Keep-alive error (session-{slot}):", repr(slot_exc), flush=True)
                 finally:
                     ctx.close()
-            if all_expired:
+            if any_ok:
+                STATE["paused_expired"] = False
+            elif saw_expired:
                 STATE["paused_expired"] = True
                 alert("All Smile.One sessions expired during keep-alive (paused until new session)")
             else:
-                STATE["paused_expired"] = False
+                print("Keep-alive: transient timeout/error on all slots; keeping bot active", flush=True)
         finally:
             browser.close()
 
