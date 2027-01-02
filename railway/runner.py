@@ -1577,7 +1577,17 @@ if __name__ == "__main__":
             write_state(state)
             print("Loaded SMILE_COOKIES into session file", flush=True)
         except Exception as e:
-            print("Cookie load error:", type(e).__name__, flush=True)       
+            print("Cookie load error:", type(e).__name__, flush=True)
+    for _slot in range(1, SESSION_SLOTS + 1):
+        _raw = os.getenv(f"SMILE_COOKIES_{_slot}", "").strip()
+        if _raw and not slot_write_path(_slot).is_file():
+            try:
+                _c_list = json.loads(_raw)
+                _state = clean_state({"cookies": _c_list, "origins": []})
+                write_state(_state, slot=_slot)
+                print(f"Loaded SMILE_COOKIES_{_slot} into smile-session-{_slot}.json", flush=True)
+            except Exception as _e:
+                print(f"Cookie load error (slot {_slot}):", type(_e).__name__, flush=True)       
 
     print(f"NV_RECEIPT_LIVE_V2 PT_FIX2 TOPUP_BALANCE_364 NV_UNITS_38 WP_SEQ_381 FAST_WP_384 BACK_WP_385 COIN_386 RESUME_387 BALANCE_388 AUTO_389 ACCOUNT_390 SALDO_391 WP_392 CONFIG LIVE={LIVE} MAX_COIN={MAX_COIN} KEEP_ALIVE={KEEP_ALIVE_SECONDS}s SESSION={SESSION.is_file()}", flush=True)
     threading.Thread(target=worker, daemon=True).start()
