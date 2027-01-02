@@ -624,7 +624,7 @@ def quote_plan(page,j):
     choices=exact_options(j)
     if choices is None:
         nick,cost,buy,_=prepare(page,j,quote_only=True)
-        return nick,cost,[],buy is not None and not expected_package(j)[1]
+        return nick,cost,[],buy is not None
     if not choices:
         raise Hold("No exact package combination")
     nick=""
