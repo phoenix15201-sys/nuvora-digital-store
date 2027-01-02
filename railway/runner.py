@@ -22,11 +22,33 @@ MAX_COIN = Decimal(os.getenv("NV_RECEIPT_MAX_COIN_PER_ORDER", os.getenv("MAX_COI
 if not MAX_COIN.is_finite() or MAX_COIN > Decimal("1000"):
     raise SystemExit("Invalid receipt limit (maximum 1000)")
 KEEP_ALIVE_SECONDS = int(os.getenv("KEEP_ALIVE_SECONDS", "480").strip() or "480")
+SESSION_SLOTS = max(1, min(5, int(os.getenv("SESSION_SLOTS", "5").strip() or "5")))
+KEEP_ALIVE_CHECK_ACTIVATION = os.getenv("KEEP_ALIVE_CHECK_ACTIVATION", "NO").strip().upper() == "YES"
 
 MUTEX = threading.Lock()
 WAKE = threading.Event()
-STATE = {"busy": False, "last": "idle", "paused_expired": False}
+STATE = {"busy": False, "last": "idle", "paused_expired": False, "slots_ready": []}
 SESSION = DATA / "smile-session.json"
+
+
+def slot_path(slot: int) -> Path:
+    """Return session JSON path for slot 1..SESSION_SLOTS, falling back to legacy smile-session.json."""
+    specific = DATA / f"smile-session-{slot}.json"
+    if specific.is_file():
+        return specific
+    return SESSION
+
+
+def slot_write_path(slot: int) -> Path:
+    return DATA / f"smile-session-{slot}.json"
+
+
+def any_session_exists() -> bool:
+    return SESSION.is_file() or any((DATA / f"smile-session-{i}.json").is_file() for i in range(1, SESSION_SLOTS + 1))
+
+
+def available_slots() -> list:
+    return [i for i in range(1, SESSION_SLOTS + 1) if slot_path(i).is_file()]
 DEC = re.compile(r"\d{1,7}(?:[.,]\d{1,2})?")
 OID = re.compile(r"(?:W|D-)[A-F0-9]{16}")
 SUPPORTED = {"💎 Normal Diamond", "💎 Double Diamond", "🌟 Special Bundle"}
@@ -527,13 +549,16 @@ def alert(reason, order=""):
         pass
 
 
-def write_state(state):
+def write_state(state, slot=None):
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = DATA / "session.tmp"
+    target = slot_write_path(slot) if slot is not None else SESSION
+    temp = DATA / f"session-{slot or 'main'}.tmp"
     with temp.open("w") as f:
         json.dump(state, f)
     os.chmod(temp, 0o600)
-    os.replace(temp, SESSION)
+    os.replace(temp, target)
+    if slot is not None:
+        STATE["slots_ready"] = available_slots()
 
 
 # Normal ML only. Separate website base+bonus tokens from sums of retail packs.
@@ -710,7 +735,7 @@ def debit_proof(page, before, unit, defer=False):
     raise Hold("Coin debit not confirmed")
 
 
-def execute_order(page,ctx,j,attempt,progress):
+def execute_order(page,ctx,j,attempt,progress,slot_contexts=None):
     oid=j["id"]
     cost=amount(j["cost"])
     if not oid.startswith("W") or not j.get("nick") or j.get("afterReceipt") is not True or not LIVE or cost>MAX_COIN:
@@ -738,10 +763,14 @@ def execute_order(page,ctx,j,attempt,progress):
         raise Hold("Need Apps Script 392 and confirmed WP offset 3")
     previous=None
     for idx,part in enumerate(parts[start:],start):
-        nick,unit,buy,check=prepare(page,part,previous=previous or False) if wp_multi and idx>start else prepare(page,part)
+        slot = (idx % SESSION_SLOTS) + 1
+        active_ctx, active_page = (slot_contexts[slot] if slot_contexts and slot in slot_contexts else (ctx, page))
+        print(f"UNIT_SLOT {idx+1}/{len(parts)} -> session-{slot}", flush=True)
+        use_prev = (previous or False) if (wp_multi and idx>start and not slot_contexts) else None
+        nick,unit,buy,check=prepare(active_page,part,previous=use_prev) if use_prev is not None else prepare(active_page,part)
         if idx==start:
-            initial=optional_balance(page)
-        before=(initial-sum(amount(x["cost"]) for x in parts[start:idx])) if fast and initial is not None else (initial if idx==start else optional_balance(page))
+            initial=optional_balance(active_page)
+        before=(initial-sum(amount(x["cost"]) for x in parts[start:idx])) if fast and initial is not None else (initial if idx==start else optional_balance(active_page))
         if before is None or not before.is_finite() or unit!=amount(part["cost"]):
             raise Hold("Cannot verify price or balance")
         if last_balance is not None and before!=last_balance:
@@ -754,25 +783,25 @@ def execute_order(page,ctx,j,attempt,progress):
             progress["claimed"]=True
         if multi and not gas("part_start",**proof,index=idx).get("allowed"):
             raise Hold("Part not authorized")
-        verify_url(page)
+        verify_url(active_page)
         if check()!=unit or not buy.is_enabled() or not buy.is_visible():
             raise Hold("Buy disabled")
-        prior=page.locator("body").inner_text()
+        prior=active_page.locator("body").inner_text()
         if SUCCESS_LINE.search(prior) or re.search(r"(?i)payment successful|purchase successful|com sucesso|bem-sucedid[oa]|id do pedido\s*:",prior):
             raise Hold("Previous receipt still visible")
-        previous=wp_history(page) if wp_multi and idx+1<len(parts) else None
+        previous=wp_history(active_page) if (wp_multi and idx+1<len(parts) and not slot_contexts) else None
         if previous and check()!=unit:
             raise Hold("Player or price changed")
         progress["started"]=idx+1
-        print("UNIT_BUY",idx+1,"of",len(parts),flush=True)
+        print(f"UNIT_BUY {idx+1}/{len(parts)} (session-{slot})", flush=True)
         buy.click(timeout=8000)
         if fast:
-            after,signal=debit_proof(page,initial,sum(amount(x["cost"]) for x in parts[start:idx+1]),idx+1<len(parts))
+            after,signal=debit_proof(active_page,initial,sum(amount(x["cost"]) for x in parts[start:idx+1]),idx+1<len(parts))
         else:
-            after,signal=debit_proof(page,before,unit)
+            after,signal=debit_proof(active_page,before,unit)
         last_balance=after
         for label,key in [(r"(?:UID/Email|User ID|Game ID)","game"),(r"(?:Server ID|Zone ID|ID do servidor)","zone")]:
-            vals=re.findall(r"(?im)^\s*"+label+r"\s*[:#]\s*(\d+)",page.locator("body").inner_text(timeout=2000))
+            vals=re.findall(r"(?im)^\s*"+label+r"\s*[:#]\s*(\d+)",active_page.locator("body").inner_text(timeout=2000))
             if vals and set(vals)!={str(part[key])}:
                 raise Hold("Result player mismatch")
         entry=dict(index=idx,before=str(before),after=str(after),signal=signal)
@@ -781,8 +810,13 @@ def execute_order(page,ctx,j,attempt,progress):
         proofs.append(entry)
         if multi and not gas("part_done",**proof,index=idx,coinProof=entry).get("recorded"):
             raise Hold("Debit not recorded")
+        # Persist refreshed cookies for this slot immediately after a verified debit
+        try:
+            write_state(clean_state(active_ctx.storage_state()), slot=slot)
+        except Exception:
+            pass
         progress["done"]=start+len(proofs)
-        print("WP_SUCCESS" if after is None else "COIN_VERIFIED",idx+1,"of",len(parts),signal,flush=True)
+        print("WP_SUCCESS" if after is None else "COIN_VERIFIED",idx+1,"of",len(parts),signal,f"(session-{slot})",flush=True)
     if fast:
         if last_balance is None or initial-last_balance!=sum(amount(x["cost"]) for x in parts[start:]):
             raise Hold("Final WP total mismatch")
@@ -809,7 +843,7 @@ def batch():
     print(f"BATCH quotes={len(quotes)} jobs={len(jobs)}", flush=True)
     if not quotes and not jobs:
         return
-    if not SESSION.is_file():
+    if not any_session_exists():
         for q in quotes:
             gas("rail_quote_result", key=q["key"], nick="", cost=None, canBuy=False)
         for j in jobs:
@@ -820,8 +854,16 @@ def batch():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            ctx = browser.new_context(storage_state=str(SESSION), locale="pt-BR", viewport={"width": 1280, "height": 900})
-            page = ctx.new_page()
+            slot_contexts = {}
+            for slot in range(1, SESSION_SLOTS + 1):
+                sp = slot_path(slot)
+                if sp.is_file():
+                    s_ctx = browser.new_context(storage_state=str(sp), locale="pt-BR", viewport={"width": 1280, "height": 900})
+                    slot_contexts[slot] = (s_ctx, s_ctx.new_page())
+            if not slot_contexts:
+                raise Hold("No usable Smile.One sessions")
+            first_slot = sorted(slot_contexts)[0]
+            ctx, page = slot_contexts[first_slot]
             for q in quotes:
                 try:
                     nick, cost, plan, supported = quote_plan(page, q)
@@ -854,7 +896,7 @@ def batch():
                 if not OID.fullmatch(oid):
                     continue
                 try:
-                    execute_order(page,ctx,j,attempt,progress)
+                    execute_order(page,ctx,j,attempt,progress,slot_contexts=slot_contexts)
                     STATE["last"] = "delivered"
                     print("LIVE_COIN_SETTLED", flush=True)
                     if len(jobs)>8:
@@ -872,48 +914,65 @@ def batch():
                     if claimed and len(jobs)>1:
                         WAKE.set()
                     STATE["last"] = "review required"
-                    if claimed:
+                    if isinstance(exc, InsufficientCoin):
                         break
 
+            for slot, (s_ctx, _) in slot_contexts.items():
+                try:
+                    write_state(clean_state(s_ctx.storage_state()), slot=slot)
+                except Exception:
+                    pass
             if STATE["last"] in ("quote OK", "delivered"):
-                write_state(clean_state(ctx.storage_state()))
                 STATE["paused_expired"] = False
         finally:
             browser.close()
 
 
 def keep_alive_once():
-    if not SESSION.is_file() or STATE.get("paused_expired"):
+    if not any_session_exists() or STATE.get("paused_expired"):
         return
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            ctx = browser.new_context(storage_state=str(SESSION), locale="pt-BR", viewport={"width": 1280, "height": 900})
-            page = ctx.new_page()
-            page.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
-            check_game_page(page, PAGE)
-            page.locator('#user_id, input[placeholder="User ID" i]').first.wait_for(state="visible", timeout=18000)
-            try:
-                wait_quote_login(page, PAGE)
-            except Hold as error:
-                if str(error) != "Smile login expired":
-                    raise
+            all_expired = True
+            for slot in range(1, SESSION_SLOTS + 1):
+                sp = slot_path(slot)
+                if not sp.is_file():
+                    continue
+                ctx = browser.new_context(storage_state=str(sp), locale="pt-BR", viewport={"width": 1280, "height": 900})
+                try:
+                    page = ctx.new_page()
+                    page.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
+                    check_game_page(page, PAGE)
+                    page.locator('#user_id, input[placeholder="User ID" i]').first.wait_for(state="visible", timeout=18000)
+                    try:
+                        wait_quote_login(page, PAGE)
+                    except Hold as error:
+                        if str(error) != "Smile login expired":
+                            raise
+                        print(f"Keep-alive EXPIRED: session-{slot}", flush=True)
+                        continue
+                    all_expired = False
+                    # Always save refreshed cookies when main game page login is valid.
+                    write_state(clean_state(ctx.storage_state()), slot=slot)
+                    if KEEP_ALIVE_CHECK_ACTIVATION:
+                        account = os.getenv("SMILE_TOPUP_EMAIL", "").strip().lower()
+                        if account:
+                            page.goto(ACTIVATION, wait_until="domcontentloaded", timeout=7200)
+                            if not wait_activation(page, account):
+                                print(f"ACCOUNT_390 keep_alive_activation_warn session-{slot}", flush=True)
+                    print(f"Keep-alive OK: session-{slot} refreshed", flush=True)
+                except Exception as slot_exc:
+                    print(f"Keep-alive error (session-{slot}):", repr(slot_exc), flush=True)
+                finally:
+                    ctx.close()
+            if all_expired:
                 STATE["paused_expired"] = True
-                alert("Smile login expired during keep-alive (paused until new session)")
+                alert("All Smile.One sessions expired during keep-alive (paused until new session)")
             else:
                 STATE["paused_expired"] = False
-                account=os.getenv("SMILE_TOPUP_EMAIL","").strip().lower()
-                if account:
-                    page.goto(ACTIVATION,wait_until="domcontentloaded",timeout=7200)
-                    if not wait_activation(page,account):
-                        print("ACCOUNT_390 keep_alive_not_saved",flush=True)
-                        return
-                write_state(clean_state(ctx.storage_state()))
-                print("Keep-alive OK: session refreshed", flush=True)
-        except Exception as exc:
-            print("Keep-alive error:", repr(exc), flush=True)
         finally:
             browser.close()
 
@@ -1422,7 +1481,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.auth():
             return self.reply(401, {"ok": False})
         if self.path == "/status":
-            return self.reply(200, {"ok": True, "version":"NV_RECEIPT_LIVE_V2", "login_paused":STATE["paused_expired"], "session": SESSION.is_file(), "live": LIVE, "busy": STATE["busy"], "last": STATE["last"]})
+            return self.reply(200, {"ok": True, "version":"NV_RECEIPT_LIVE_V2_5SLOT", "login_paused":STATE["paused_expired"], "session": any_session_exists(), "slots": available_slots(), "max_slots": SESSION_SLOTS, "live": LIVE, "busy": STATE["busy"], "last": STATE["last"]})
         return self.reply(404, {"ok": False})
 
     def do_POST(self):
@@ -1451,8 +1510,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/wake":
             WAKE.set()
             return self.reply(202, {"ok": True})
-        if self.path == "/session":
+        if self.path.startswith("/session"):
             try:
+                parsed = urlparse(self.path)
+                slot = None
+                if parsed.query:
+                    from urllib.parse import parse_qs
+                    qs = parse_qs(parsed.query)
+                    if "slot" in qs:
+                        val = int(qs["slot"][0])
+                        if not 1 <= val <= SESSION_SLOTS:
+                            return self.reply(400, {"ok": False, "error": f"slot must be 1..{SESSION_SLOTS}"})
+                        slot = val
                 n = int(self.headers.get("Content-Length", "0"))
                 if not 0 < n <= 2_000_000:
                     return self.reply(400, {"ok": False})
@@ -1460,11 +1529,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not MUTEX.acquire(blocking=False):
                     return self.reply(409, {"ok": False, "error": "Busy"})
                 try:
-                    write_state(state)
+                    write_state(state, slot=slot)
                     STATE["paused_expired"] = False
                 finally:
                     MUTEX.release()
-                return self.reply(200, {"ok": True})
+                return self.reply(200, {"ok": True, "slot": slot or "default", "slots": available_slots()})
             except Exception:
                 return self.reply(400, {"ok": False, "error": "Invalid state"})
         return self.reply(404, {"ok": False})
